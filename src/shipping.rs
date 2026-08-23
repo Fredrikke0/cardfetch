@@ -54,13 +54,13 @@ pub(crate) fn is_blacklisted(name: &str) -> bool {
 // ── Seller name extraction ────────────────────────────────────────────────────
 
 /// Extract the seller name from a store identifier.
-/// For stores with per-seller results like "cardmarket-int.com: MTGSPOT-DE",
+/// For stores with per-seller results like "cardmarket.com-int: MTGSPOT-DE",
 /// returns just the seller name.
 /// For storefronts like "outland.no" or "finn.no", returns the full name as-is.
 pub(crate) fn extract_seller_name(store_name: &str) -> &str {
     store_name
-        .strip_prefix("cardmarket.com: ")
-        .or_else(|| store_name.strip_prefix("cardmarket-int.com: "))
+        .strip_prefix("cardmarket.com-no: ")
+        .or_else(|| store_name.strip_prefix("cardmarket.com-int: "))
         .unwrap_or(store_name)
 }
 
@@ -80,7 +80,7 @@ pub(crate) struct ShippingInfo {
 
 /// Look up shipping costs for a store (or seller) by name.
 pub(crate) fn shipping_for(store_name: &str) -> ShippingInfo {
-    if store_name.starts_with("cardmarket.com:") {
+    if store_name.starts_with("cardmarket.com-no:") {
         // Norwegian sellers: 2.8 EUR = 30.80 kr = 3080 oere.
         return ShippingInfo {
             base: 3080,
@@ -91,9 +91,9 @@ pub(crate) fn shipping_for(store_name: &str) -> ShippingInfo {
         };
     }
 
-    if store_name.starts_with("cardmarket-int.com:") {
+    if store_name.starts_with("cardmarket.com-int:") {
         let seller = store_name
-            .strip_prefix("cardmarket-int.com: ")
+            .strip_prefix("cardmarket.com-int: ")
             .unwrap_or("");
         return ShippingInfo {
             base: int_professional_shipping_base(seller),
@@ -218,43 +218,43 @@ mod tests {
 
     #[test]
     fn test_shipping_lookup_norwegian_seller() {
-        let s = shipping_for("cardmarket.com: SomeSeller");
+        let s = shipping_for("cardmarket.com-no: SomeSeller");
         assert_eq!(s.base, 3080);
     }
 
     #[test]
     fn test_shipping_lookup_int_default() {
-        let s = shipping_for("cardmarket-int.com: UnknownSeller");
+        let s = shipping_for("cardmarket.com-int: UnknownSeller");
         assert_eq!(s.base, 3750);
     }
 
     #[test]
     fn test_shipping_lookup_mazvigosl() {
-        let s = shipping_for("cardmarket-int.com: Mazvigosl");
+        let s = shipping_for("cardmarket.com-int: Mazvigosl");
         assert_eq!(s.base, 22000);
     }
 
     #[test]
     fn test_shipping_lookup_hamelin() {
-        let s = shipping_for("cardmarket-int.com: HamelinGames");
+        let s = shipping_for("cardmarket.com-int: HamelinGames");
         assert_eq!(s.base, 3575);
     }
 
     #[test]
     fn test_shipping_lookup_yardbirds() {
-        let s = shipping_for("cardmarket-int.com: Yardbirds");
+        let s = shipping_for("cardmarket.com-int: Yardbirds");
         assert_eq!(s.base, 11206);
     }
 
     #[test]
     fn test_shipping_lookup_trinketmage() {
-        let s = shipping_for("cardmarket-int.com: TrinketMage");
+        let s = shipping_for("cardmarket.com-int: TrinketMage");
         assert_eq!(s.base, 2131);
     }
 
     #[test]
     fn test_shipping_lookup_mtgspot_de() {
-        let s = shipping_for("cardmarket-int.com: MTGSPOT-DE");
+        let s = shipping_for("cardmarket.com-int: MTGSPOT-DE");
         assert_eq!(s.base, 2131);
     }
 

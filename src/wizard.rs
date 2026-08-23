@@ -1080,7 +1080,7 @@ pub(crate) fn select_candidate_stores(input: &WizardInput) -> Vec<usize> {
 
     // 2. NO CardMarket sellers: top 80 by card count.
     let mut no_sellers: Vec<(usize, usize)> = (0..num_stores)
-        .filter(|&si| input.store_names[si].starts_with("cardmarket.com:"))
+        .filter(|&si| input.store_names[si].starts_with("cardmarket.com-no:"))
         .map(|si| (si, input.store_cards[si].len()))
         .collect();
     no_sellers.sort_by_key(|(_, c)| std::cmp::Reverse(*c));
@@ -1109,7 +1109,7 @@ pub(crate) fn select_candidate_stores(input: &WizardInput) -> Vec<usize> {
         .collect();
 
     let mut int_sellers: Vec<(usize, usize)> = (0..num_stores)
-        .filter(|&si| input.store_names[si].starts_with("cardmarket-int.com:"))
+        .filter(|&si| input.store_names[si].starts_with("cardmarket.com-int:"))
         .map(|si| (si, input.store_cards[si].len()))
         .collect();
     int_sellers.sort_by_key(|(_, c)| std::cmp::Reverse(*c));

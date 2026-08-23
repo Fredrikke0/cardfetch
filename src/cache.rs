@@ -106,6 +106,23 @@ impl Cache {
         )
         .context("Failed to create tables")?;
 
+        // Normalize CardMarket identifiers written by older versions. The API
+        // now encodes the seller category in the store name itself.
+        conn.execute(
+            "UPDATE listings
+             SET store_name = REPLACE(store_name, 'cardmarket-int.com:', 'cardmarket.com-int:')
+             WHERE store_name LIKE 'cardmarket-int.com:%'",
+            [],
+        )
+        .context("Failed to migrate international CardMarket identifiers")?;
+        conn.execute(
+            "UPDATE listings
+             SET store_name = REPLACE(store_name, 'cardmarket.com:', 'cardmarket.com-no:')
+             WHERE store_name LIKE 'cardmarket.com:%'",
+            [],
+        )
+        .context("Failed to migrate Norwegian CardMarket identifiers")?;
+
         Ok(Cache {
             conn: Mutex::new(conn),
         })
@@ -125,7 +142,7 @@ impl Cache {
         let now = epoch_secs();
 
         // Match both exact (negative entries) and prefix (seller entries like
-        // "cardmarket.com: SellerName").  The LIKE pattern uses SQLite `||`
+        // "cardmarket.com-no: SellerName").  The LIKE pattern uses SQLite `||`
         // for concatenation so we don't need to build the pattern in Rust.
         let mut stmt = conn.prepare(
             "SELECT MAX(fetched_at),
@@ -217,8 +234,8 @@ impl Cache {
             .collect();
 
         // Group rows by (card_name, lookup_key) in one pass.
-        // A row whose store_name is "cardmarket.com: Seller" is indexed under
-        // the exact key "cardmarket.com: Seller" *and* the prefix "cardmarket.com".
+        // A row whose store_name is "cardmarket.com-no: Seller" is indexed under
+        // the exact key "cardmarket.com-no: Seller" *and* the prefix "cardmarket.com-no".
         type RowData = (String, u32, String, i64, i64); // store_name, price, url, fetched_at, in_stock
         let mut rows_by_key: HashMap<String, Vec<RowData>> = HashMap::new();
 
@@ -313,9 +330,9 @@ impl Cache {
             rusqlite::params![card_name, store_name],
         )?;
 
-        // For CardMarket sub-sellers (e.g. "cardmarket.com: Seller"), also
+        // For CardMarket sub-sellers (e.g. "cardmarket.com-no: Seller"), also
         // clean up any stale negative cache entry for the base store prefix
-        // (e.g. "cardmarket.com") that may have been written by a previous
+        // (e.g. "cardmarket.com-no") that may have been written by a previous
         // empty-search run.
         if let Some((prefix, _)) = store_name.split_once(':') {
             conn.execute(

@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const CARD_URL: &str = "https://www.cardmarket.com/en/Magic/Cards";
-const STORE_PREFIX: &str = "cardmarket.com";
-const STORE_PREFIX_INT: &str = "cardmarket-int.com";
+const STORE_PREFIX: &str = "cardmarket.com-no";
+const STORE_PREFIX_INT: &str = "cardmarket.com-int";
 const AJAX_URL: &str = "https://www.cardmarket.com/en/Magic/AjaxAction/Metacard_LoadMoreArticles";
 
 const SELLER_COUNTRY: &str = "24";

@@ -57,19 +57,6 @@ fn default_strategy() -> String {
 
 // ── Response types ───────────────────────────────────────────────────────────
 
-/// Normalize a CardMarket store name: returns (seller_name, category)
-/// where category is "n" (Norwegian), "i" (int powerseller),
-/// or None for non-CardMarket stores.
-fn split_cm_store(store_name: &str) -> (&str, Option<&'static str>) {
-    if let Some(seller) = store_name.strip_prefix("cardmarket-int.com: ") {
-        (seller, Some("i"))
-    } else if let Some(seller) = store_name.strip_prefix("cardmarket.com: ") {
-        (seller, Some("n"))
-    } else {
-        (store_name, None)
-    }
-}
-
 #[derive(Serialize, Clone)]
 pub struct CardResultEntry {
     /// Store identifier -- seller name for CardMarket, domain for storefronts.
@@ -81,20 +68,14 @@ pub struct CardResultEntry {
     /// Full URL to the listing.
     #[serde(rename = "u")]
     pub url: String,
-    /// CardMarket category: "n" (Norwegian) or "i" (int powerseller).
-    /// Absent for non-CardMarket stores.
-    #[serde(rename = "c", skip_serializing_if = "Option::is_none")]
-    pub category: Option<&'static str>,
 }
 
 impl From<StoreResult> for CardResultEntry {
     fn from(r: StoreResult) -> Self {
-        let (store, category) = split_cm_store(&r.store_name);
         Self {
-            store: store.to_string(),
+            store: r.store_name,
             price: r.price,
             url: r.url,
-            category,
         }
     }
 }
@@ -148,8 +129,6 @@ pub struct WizardCardAssignment {
     pub price: Option<u32>,
     #[serde(rename = "u", skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    #[serde(rename = "t", skip_serializing_if = "Option::is_none")]
-    pub category: Option<&'static str>,
 }
 
 #[derive(Serialize, Clone)]
@@ -160,8 +139,6 @@ pub struct WizardStoreSummary {
     pub card_total: u32,
     #[serde(rename = "sh")]
     pub shipping: u32,
-    #[serde(rename = "c", skip_serializing_if = "Option::is_none")]
-    pub category: Option<&'static str>,
 }
 
 impl WizardResponseData {
@@ -171,19 +148,12 @@ impl WizardResponseData {
                 .assignments
                 .iter()
                 .map(|(card, a)| {
-                    let (store, category) = match a {
-                        Some((name, _price, _url)) => {
-                            let (s, c) = split_cm_store(name);
-                            (Some(s.to_string()), c)
-                        }
-                        None => (None, None),
-                    };
+                    let store = a.as_ref().map(|(name, _price, _url)| name.clone());
                     WizardCardAssignment {
                         card: card.clone(),
                         store,
                         price: a.as_ref().map(|s| s.1),
                         url: a.as_ref().map(|s| s.2.clone()),
-                        category,
                     }
                 })
                 .collect(),
@@ -192,14 +162,10 @@ impl WizardResponseData {
                 .store_names
                 .iter()
                 .enumerate()
-                .map(|(i, name)| {
-                    let (store_name, category) = split_cm_store(name);
-                    WizardStoreSummary {
-                        name: store_name.to_string(),
-                        card_total: sol.card_subtotals[i],
-                        shipping: sol.shipping_costs[i],
-                        category,
-                    }
+                .map(|(i, name)| WizardStoreSummary {
+                    name: name.clone(),
+                    card_total: sol.card_subtotals[i],
+                    shipping: sol.shipping_costs[i],
                 })
                 .collect(),
             total_card_cost: sol.total_card_cost,
@@ -501,10 +467,10 @@ fn all_cache_pairs(
 /// CardMarket sub-stores collapse to their base prefix while
 /// other stores use the full name.
 fn store_cache_key(store_name: &str) -> &str {
-    if store_name.starts_with("cardmarket-int.com") {
-        "cardmarket-int.com"
-    } else if store_name.starts_with("cardmarket.com") {
-        "cardmarket.com"
+    if store_name.starts_with("cardmarket.com-int") {
+        "cardmarket.com-int"
+    } else if store_name.starts_with("cardmarket.com-no") {
+        "cardmarket.com-no"
     } else {
         store_name
     }

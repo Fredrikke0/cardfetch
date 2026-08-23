@@ -4,12 +4,12 @@ use std::collections::{BTreeMap, HashMap};
 
 /// Shorten a store name for the table header:
 /// - Strip trailing ".no" / ".com" / ".net" / ".org"
-/// - Replace "cardmarket.com:" with "CM:"
+/// - Replace CardMarket category prefixes with "CM" labels
 fn abbreviate(name: &str) -> String {
-    if let Some(seller) = name.strip_prefix("cardmarket-int.com:") {
+    if let Some(seller) = name.strip_prefix("cardmarket.com-int:") {
         return format!("CM-INT: {seller}");
     }
-    if let Some(seller) = name.strip_prefix("cardmarket.com:") {
+    if let Some(seller) = name.strip_prefix("cardmarket.com-no:") {
         return format!("CM: {seller}");
     }
     for tld in &[".no", ".com", ".net", ".org"] {
@@ -26,10 +26,10 @@ fn abbreviate(name: &str) -> String {
 
 /// Visible width of `abbreviate(name)` without allocating.
 fn abbreviate_len(name: &str) -> usize {
-    if let Some(seller) = name.strip_prefix("cardmarket-int.com:") {
+    if let Some(seller) = name.strip_prefix("cardmarket.com-int:") {
         return 7 + seller.len(); // "CM-INT: "
     }
-    if let Some(seller) = name.strip_prefix("cardmarket.com:") {
+    if let Some(seller) = name.strip_prefix("cardmarket.com-no:") {
         return 4 + seller.len(); // "CM: "
     }
     for tld in &[".no", ".com", ".net", ".org"] {
@@ -83,8 +83,8 @@ pub fn print_table<'a>(cards: &'a [String], grouped: &'a HashMap<&str, Vec<&'a S
 
     for (card, results) in grouped.iter() {
         let (cm_results, store_results): (Vec<_>, Vec<_>) = results.iter().partition(|r| {
-            r.store_name.starts_with("cardmarket.com:")
-                || r.store_name.starts_with("cardmarket-int.com:")
+            r.store_name.starts_with("cardmarket.com-no:")
+                || r.store_name.starts_with("cardmarket.com-int:")
         });
         if !store_results.is_empty() {
             non_cm.insert(card, store_results);
@@ -310,9 +310,9 @@ fn print_cardmarket_section(cards: &[String], cm_grouped: &HashMap<&str, Vec<&St
     let mut int_sellers: Vec<&str> = Vec::new();
 
     for &seller in seller_cards.keys() {
-        if seller.starts_with("cardmarket-int.com:") {
+        if seller.starts_with("cardmarket.com-int:") {
             int_sellers.push(seller);
-        } else if seller.starts_with("cardmarket.com:") {
+        } else if seller.starts_with("cardmarket.com-no:") {
             no_sellers.push(seller);
         }
     }

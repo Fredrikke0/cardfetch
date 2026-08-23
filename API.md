@@ -12,19 +12,19 @@ All endpoints return JSON. The server only listens on `127.0.0.1` — no network
 
 ## Data model: store identifiers
 
-Store entries use compact field names. The `s` field is the **store identifier**
-and the optional `c` field is the **CardMarket category**:
+Store entries use compact field names. The `s` field is the store identifier.
+For CardMarket, it includes both the category and seller name:
 
-| `c` value | CardMarket type | Full store name |
-|---|---|---|
-| `"n"` | Norwegian seller | `cardmarket.com: {s}` |
-| `"i"` | International powerseller | `cardmarket-int.com: {s}` |
-| _(absent)_ | Not CardMarket | Use `s` as-is (e.g. `"outland.no"`) |
+| Store identifier | CardMarket type |
+|---|---|
+| `cardmarket.com-no: {seller}` | Norwegian seller |
+| `cardmarket.com-int: {seller}` | International powerseller |
+| _(other value)_ | Non-CardMarket store, such as `outland.no` |
 
 **Example:**
 ```json
-{"s": "AbyssalGames", "p": 220, "u": "https://…", "c": "i"}
-{"s": "outland.no",    "p": 500, "u": "https://…"}
+{"s": "cardmarket.com-int: AbyssalGames", "p": 220, "u": "https://…"}
+{"s": "outland.no",                "p": 500, "u": "https://…"}
 ```
 
 ---
@@ -45,7 +45,7 @@ Returns the list of available store names.
   "midgardgames.no",
   "pokeboks.no",
   "adamstuenretro.no",
-  "cardmarket.com"
+  "cardmarket.com-no"
 ]
 ```
 
@@ -107,7 +107,7 @@ Behavior depends on `cache_only`:
 | `s` | `string` | Store identifier (see [Data model](#data-model-store-identifiers)). |
 | `p` | `number` | Price in integer øre. Divide by 100 to display. |
 | `u` | `string` | Full URL to the listing. |
-| `c` | `string?` | CardMarket category: `"n"` or `"i"`. Absent for non-CM stores. |
+
 
 **Response (some uncached — background job):**
 ```json
@@ -226,7 +226,7 @@ score). Each solution object has the same shape:
 | `s` | `string?` | Store identifier (see [Data model](#data-model-store-identifiers)). `null`/absent if skipped. |
 | `p` | `number?` | Price in øre. `null`/absent if skipped. |
 | `u` | `string?` | Listing URL. `null`/absent if skipped. |
-| `t` | `string?` | CardMarket category (`"n"`/`"i"`). Absent for non-CM or skipped cards. |
+
 
 Skipped cards have only the `c` field — all other fields are omitted.
 
@@ -237,7 +237,7 @@ Skipped cards have only the `c` field — all other fields are omitted.
 | `n` | `string` | Store identifier (see [Data model](#data-model-store-identifiers)). |
 | `ct` | `number` | Card subtotal for this store (øre). |
 | `sh` | `number` | Shipping cost for this store (øre). |
-| `c` | `string?` | CardMarket category (`"n"`/`"i"`). Absent for non-CM stores. |
+
 
 **Response (cache miss — background job):**
 ```json
@@ -286,7 +286,7 @@ return incremental fetch fields.
     { "store": "finn.no",          "status": "fetching", "cards_found": 1,  "cards_failed": 0 },
     { "store": "collectible.no",  "status": "pending",  "cards_found": 0,  "cards_failed": 0 },
     { "store": "adamstuenretro.no","status": "pending",  "cards_found": 0,  "cards_failed": 0 },
-    { "store": "cardmarket.com",   "status": "pending",  "cards_found": 0,  "cards_failed": 0 }
+    { "store": "cardmarket.com-no", "status": "pending",  "cards_found": 0,  "cards_failed": 0 }
   ],
   "updates": {
     "Lightning Bolt": [
@@ -386,16 +386,16 @@ frontend can display a good solution without waiting for the exhaustive pass.
   "combos_total": 0,
   "store_statuses": [
     { "store": "outland.no",       "status": "done", "cards_found": 145, "cards_failed": 0  },
-    { "store": "cardmarket.com",   "status": "done", "cards_found": 82,  "cards_failed": 2  }
+    { "store": "cardmarket.com-no", "status": "done", "cards_found": 82,  "cards_failed": 2  }
   ],
   "result": {
     "r": {
       "Lightning Bolt": [
         {"s": "outland.no", "p": 200, "u": "https://…"},
-        {"s": "SellerX",    "p": 350, "u": "https://…", "c": "n"}
+        {"s": "cardmarket.com-no: SellerX", "p": 350, "u": "https://…"}
       ],
       "Counterspell": [
-        {"s": "SellerY", "p": 120, "u": "https://…", "c": "i"}
+        {"s": "cardmarket.com-int: SellerY", "p": 120, "u": "https://…"}
       ]
     },
     "u": []
@@ -499,15 +499,10 @@ Jobs live in memory only. Restarting the server loses all active and completed j
 
 ## Displaying store names
 
-To reconstruct human-readable store names from the compact format:
-
-```
-function storeLabel(entry) {
-  if (entry.c === "n") return `CM: ${entry.s}`;
-  if (entry.c === "i") return `CM-INT: ${entry.s}`;
-  return entry.s;  // "outland.no", "finn.no", etc.
-}
-```
+CardMarket category and seller names are already encoded in `s`, so no separate
+category field is returned. For example, `cardmarket.com-no: SellerName` is a
+Norwegian seller and `cardmarket.com-int: SellerName` is an international seller.
+The frontend can display `s` directly or strip the prefix for a shorter label.
 
 ---
 
