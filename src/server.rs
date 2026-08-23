@@ -465,6 +465,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/stores", get(get_stores))
         .route("/fetch", post(start_fetch))
+        .route("/random", post(start_random))
         .route("/wizard", post(start_wizard))
         .route("/jobs/{id}", get(get_job))
         .layer(CorsLayer::permissive())
@@ -600,6 +601,37 @@ fn try_serve_from_cache(
     }
 
     Some(grouped)
+}
+
+/// POST /random — fetch 10 random Scryfall cards, then start a normal fetch job.
+/// The endpoint takes no request arguments and otherwise behaves exactly like
+/// POST /fetch.
+async fn start_random(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    const RANDOM_CARD_COUNT: usize = 10;
+
+    let cards = tokio::task::block_in_place(|| {
+        let client = reqwest::blocking::Client::builder()
+            .user_agent("CardFetch/0.1")
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .map_err(|e| format!("Failed to build Scryfall client: {e}"))?;
+        crate::scryfall::random_card_names(&client, RANDOM_CARD_COUNT)
+            .map_err(|e| format!("Scryfall random card lookup failed: {e}"))
+    })
+    .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+
+    start_fetch(
+        State(state),
+        Json(FetchRequest {
+            stores: Vec::new(),
+            cards,
+            cache_only: false,
+            max_per_store: 0,
+        }),
+    )
+    .await
 }
 
 /// POST /fetch — create a background fetch job, return the job ID immediately.

@@ -101,6 +101,7 @@ fn main() -> anyhow::Result<()> {
         eprintln!("CardFetch API server on http://{addr}");
         eprintln!("  GET  /stores");
         eprintln!("  POST /fetch");
+        eprintln!("  POST /random");
         eprintln!("  POST /wizard");
         eprintln!("  GET  /jobs/{{id}}");
 

@@ -1,14 +1,74 @@
 use anyhow::Context;
 use serde::Deserialize;
+use std::collections::HashSet;
 use std::time::Duration;
 
 const AUTOCOMPLETE_URL: &str = "https://api.scryfall.com/cards/autocomplete";
+const RANDOM_CARD_URL: &str = "https://api.scryfall.com/cards/random";
 /// Minimum delay between Scryfall API requests (10/second → 100ms).
 const SCRYFALL_DELAY_MS: u64 = 120;
 
 #[derive(Debug, Deserialize)]
 struct AutocompleteResponse {
     data: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RandomCardResponse {
+    name: String,
+}
+
+/// Fetch `count` unique random card names from Scryfall.
+///
+/// Scryfall exposes one random card per request, so this makes repeated
+/// requests and retries duplicates to ensure the caller gets the requested
+/// number of cards.
+pub fn random_card_names(
+    client: &reqwest::blocking::Client,
+    count: usize,
+) -> anyhow::Result<Vec<String>> {
+    let mut names = Vec::with_capacity(count);
+    let mut seen = HashSet::with_capacity(count);
+    let max_requests = count.saturating_mul(10).max(count);
+
+    for _ in 0..max_requests {
+        if names.len() == count {
+            break;
+        }
+
+        let response = client
+            .get(RANDOM_CARD_URL)
+            .header("User-Agent", "CardFetch/0.1 (cardfetch-cli)")
+            .header("Accept", "application/json;q=0.9,*/*;q=0.8")
+            .send()
+            .context("Failed to send Scryfall random card request")?;
+
+        if !response.status().is_success() {
+            anyhow::bail!(
+                "Scryfall random card endpoint returned HTTP {}",
+                response.status().as_u16()
+            );
+        }
+
+        let card: RandomCardResponse = response
+            .json()
+            .context("Failed to parse Scryfall random card response")?;
+        if seen.insert(card.name.clone()) {
+            names.push(card.name);
+        }
+
+        if names.len() < count {
+            std::thread::sleep(Duration::from_millis(SCRYFALL_DELAY_MS));
+        }
+    }
+
+    anyhow::ensure!(
+        names.len() == count,
+        "Scryfall returned only {} unique random cards out of {} requested.",
+        names.len(),
+        count
+    );
+    Ok(names)
 }
 
 /// Resolve a user-provided card name to a canonical name via the Scryfall

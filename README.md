@@ -91,6 +91,7 @@ cardfetch --server --port 3000
 CardFetch API server on http://127.0.0.1:3000
   GET  /stores
   POST /fetch
+  POST /random
   POST /wizard
   GET  /jobs/{id}
 ```
@@ -107,6 +108,9 @@ curl http://localhost:3000/stores
 curl -X POST http://localhost:3000/fetch \
   -H "Content-Type: application/json" \
   -d '{"cards":["Lightning Bolt","Counterspell"],"stores":["outland"]}'
+
+# Fetch 10 random cards and start a normal fetch job
+curl -X POST http://localhost:3000/random
 
 # Poll progress
 curl http://localhost:3000/jobs/<job_id>

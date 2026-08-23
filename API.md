@@ -127,6 +127,25 @@ Behavior depends on `cache_only`:
 
 ---
 
+### `POST /random`
+
+Fetches 10 unique random card names from Scryfall, then submits them through
+exactly the same flow as `POST /fetch`. This endpoint takes no arguments.
+The response is either an immediate fetch result when all cards are cached, or
+a `job_id` to poll with `GET /jobs/{id}?after=0`.
+
+**Request:** no body required.
+
+```bash
+curl -X POST http://localhost:3000/random
+```
+
+Scryfall failures return `502 Bad Gateway`. Store selection and other fetch
+options are not configurable for this endpoint; all stores are searched with
+no per-store result cap.
+
+---
+
 ### `POST /wizard`
 
 Finds the optimal store assignments from previously fetched (cached) card listings.
