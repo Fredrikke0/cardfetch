@@ -432,7 +432,17 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 // ── Handlers ─────────────────────────────────────────────────────────────────
 
 async fn get_stores(State(state): State<Arc<AppState>>) -> Json<Vec<String>> {
-    let names: Vec<String> = state.stores.iter().map(|s| s.name().to_string()).collect();
+    let names: Vec<String> = state
+        .stores
+        .iter()
+        .map(|s| {
+            if s.name() == "cardmarket.com-no" || s.name() == "cardmarket.com-int" {
+                "cardmarket.com".to_string()
+            } else {
+                s.name().to_string()
+            }
+        })
+        .collect();
     Json(names)
 }
 
