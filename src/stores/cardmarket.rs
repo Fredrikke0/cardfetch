@@ -992,6 +992,10 @@ mod tests {
         assert_eq!(title_to_slug("Evolving Wilds"), "Evolving-Wilds");
         assert_eq!(title_to_slug("Find // Finality"), "Find-Finality");
         assert_eq!(title_to_slug("Hydra's Growth"), "Hydras-Growth");
+        assert_eq!(
+            title_to_slug("Vault 101: Birthday Party"),
+            "Vault-101-Birthday-Party"
+        );
     }
 
     #[test]

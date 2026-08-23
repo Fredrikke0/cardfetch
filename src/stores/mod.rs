@@ -63,6 +63,7 @@ pub(crate) fn title_to_slug(name: &str) -> String {
         .replace("//", "-")
         .replace("'", "")
         .replace(',', "")
+        .replace(':', "")
         .replace(' ', "-")
 }
 
