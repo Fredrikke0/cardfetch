@@ -219,7 +219,7 @@ impl Cache {
         // Group rows by (card_name, lookup_key) in one pass.
         // A row whose store_name is "cardmarket.com: Seller" is indexed under
         // the exact key "cardmarket.com: Seller" *and* the prefix "cardmarket.com".
-        type RowData = (u32, String, i64, i64); // price, url, fetched_at, in_stock
+        type RowData = (String, u32, String, i64, i64); // store_name, price, url, fetched_at, in_stock
         let mut rows_by_key: HashMap<String, Vec<RowData>> = HashMap::new();
 
         let rows = stmt.query_map(params.as_slice(), |row| {
@@ -238,7 +238,7 @@ impl Cache {
                 Ok(r) => r,
                 Err(_) => continue,
             };
-            let data = (price, url, fetched_at, in_stock);
+            let data = (sn.clone(), price, url, fetched_at, in_stock);
 
             // Index under the exact store key.
             let exact = format!("{}|{}", cn, sn);
@@ -258,8 +258,9 @@ impl Cache {
 
             let lookup = match matching {
                 Some(data) if !data.is_empty() => {
-                    let max_fetched = data.iter().map(|(_, _, ft, _)| *ft).max().unwrap_or(0);
-                    let in_stock_count = data.iter().filter(|(_, _, _, s)| *s == 1).count() as i64;
+                    let max_fetched = data.iter().map(|(_, _, _, ft, _)| *ft).max().unwrap_or(0);
+                    let in_stock_count =
+                        data.iter().filter(|(_, _, _, _, s)| *s == 1).count() as i64;
                     let age = Duration::from_secs((now - max_fetched).max(0) as u64);
 
                     if in_stock_count == 0 {
@@ -273,9 +274,9 @@ impl Cache {
                     } else {
                         let items: Vec<StoreResult> = data
                             .iter()
-                            .filter(|(_, _, _, s)| *s == 1)
-                            .map(|(p, u, _, _)| StoreResult {
-                                store_name: key.clone(),
+                            .filter(|(_, _, _, _, s)| *s == 1)
+                            .map(|(store_name, p, u, _, _)| StoreResult {
+                                store_name: store_name.clone(),
                                 card_name: card_name.clone(),
                                 price: *p,
                                 url: u.clone(),
