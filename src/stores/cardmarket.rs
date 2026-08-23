@@ -15,7 +15,10 @@ const CARD_URL: &str = "https://www.cardmarket.com/en/Magic/Cards";
 const SINGLES_SEARCH_URL: &str = "https://www.cardmarket.com/en/Magic/Products/Singles";
 const STORE_PREFIX: &str = "cardmarket.com-no";
 const STORE_PREFIX_INT: &str = "cardmarket.com-int";
-const AJAX_URL: &str = "https://www.cardmarket.com/en/Magic/AjaxAction/Metacard_LoadMoreArticles";
+const METACARD_AJAX_URL: &str =
+    "https://www.cardmarket.com/en/Magic/AjaxAction/Metacard_LoadMoreArticles";
+const PRODUCT_AJAX_URL: &str =
+    "https://www.cardmarket.com/en/Magic/AjaxAction/Product_LoadMoreArticles";
 
 const SELLER_COUNTRY: &str = "24";
 const SELLER_TYPE_INT: &str = "1,2";
@@ -518,24 +521,45 @@ impl CardMarket {
         let (html, cookies) = navigate_tab(tab, url, verbose)?;
 
         let document = Html::parse_document(&html);
-        let csrf = extract_csrf(&document)?;
-        let metacard_id = extract_metacard_id(&document)?;
         let mut all_entries = try_extract_sellers(&document)?;
+
+        // Global card pages paginate through Metacard_LoadMoreArticles,
+        // whereas set-specific product pages use Product_LoadMoreArticles
+        // and identify the item with idProduct.
+        let csrf = match extract_csrf(&document) {
+            Ok(token) => token,
+            Err(_) => {
+                if verbose {
+                    eprintln!("  [cardmarket.com] no AJAX CSRF token; using visible sellers only");
+                }
+                return Ok(all_entries);
+            }
+        };
+        let (ajax_url, id_field, item_id) = if let Ok(id) = extract_metacard_id(&document) {
+            (METACARD_AJAX_URL, "idMetacard", id)
+        } else if let Ok(id) = extract_product_id(&document) {
+            (PRODUCT_AJAX_URL, "idProduct", id)
+        } else {
+            if verbose {
+                eprintln!("  [cardmarket.com] no AJAX card/product id; using visible sellers only");
+            }
+            return Ok(all_entries);
+        };
 
         // Build reqwest client with browser cookies for AJAX
         let ajax_client = build_ajax_client(&cookies)?;
 
         for page in 1..MAX_LOAD_MORE_PAGES {
             let page_str = page.to_string();
-            let id_str = metacard_id.to_string();
+            let id_str = item_id.to_string();
             let form = [
                 ("__cmtkn", csrf.as_str()),
                 ("page", page_str.as_str()),
                 ("filterSettings", filter),
-                ("idMetacard", id_str.as_str()),
+                (id_field, id_str.as_str()),
             ];
             let resp = ajax_client
-                .post(AJAX_URL)
+                .post(ajax_url)
                 .form(&form)
                 .header("Referer", url)
                 .header("Origin", "https://www.cardmarket.com")
@@ -905,14 +929,23 @@ fn extract_csrf(document: &scraper::Html) -> anyhow::Result<String> {
 }
 
 fn extract_metacard_id(document: &scraper::Html) -> anyhow::Result<u32> {
-    let sel = scraper::Selector::parse("input[name=idMetacard]")
-        .map_err(|e| anyhow::anyhow!("CSS: {}", e))?;
+    extract_hidden_id(document, "idMetacard")
+}
+
+fn extract_product_id(document: &scraper::Html) -> anyhow::Result<u32> {
+    extract_hidden_id(document, "idProduct")
+}
+
+fn extract_hidden_id(document: &scraper::Html, name: &str) -> anyhow::Result<u32> {
+    let selector = format!("input[name={name}]");
+    let sel = scraper::Selector::parse(&selector)
+        .map_err(|e| anyhow::anyhow!("CSS {}: {}", selector, e))?;
     document
         .select(&sel)
         .next()
         .and_then(|el| el.value().attr("value"))
         .and_then(|v| v.parse::<u32>().ok())
-        .context("idMetacard not found on page")
+        .with_context(|| format!("{name} not found on page"))
 }
 
 // ── HTML scraping ──────────────────────────────────────────────────────────
