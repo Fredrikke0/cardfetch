@@ -202,18 +202,10 @@ struct Job {
     kind: JobKind,
     status: String,
     created_at: std::time::Instant,
-    /// Fetch: card×store pairs done (no longer used for progress; see `progress_done`).
+    /// Fetch: number of cards for which every selected store has finished.
     cards_done: usize,
-    /// Fetch: total card×store pairs.
+    /// Fetch: total number of cards.
     cards_total: usize,
-    /// Fetch: current store being queried (no longer used; see `progress_current`).
-    current_store: String,
-    /// Fetch: current card being searched.
-    current_card: String,
-    /// Fetch: live progress counter, updated by each store thread per card.
-    progress_done: Option<Arc<std::sync::atomic::AtomicUsize>>,
-    /// Fetch: live (store_name, card_name), updated by each store thread.
-    progress_current: Option<Arc<Mutex<(String, String)>>>,
     /// Wizard: tolerance level currently being optimized.
     tolerance_done: usize,
     /// Wizard: total tolerance levels.
@@ -247,8 +239,6 @@ struct JobResponse {
     revision: Option<u64>,
     cards_done: usize,
     cards_total: usize,
-    current_store: String,
-    current_card: String,
     tolerance_done: usize,
     tolerance_total: usize,
     combos_done: u64,
@@ -274,25 +264,23 @@ impl Job {
             JobKind::Fetch => "fetch",
             JobKind::Wizard => "wizard",
         };
-        let (cards_done, current_store, current_card) = if kind == "fetch" {
-            let done = self
-                .progress_done
-                .as_ref()
-                .map(|a| a.load(std::sync::atomic::Ordering::Relaxed))
-                .unwrap_or(self.cards_done);
-            let (store, card) = self
-                .progress_current
-                .as_ref()
-                .map(|a| a.lock().unwrap().clone())
-                .unwrap_or_else(|| (self.current_store.clone(), self.current_card.clone()));
-            (done, store, card)
-        } else {
-            (0, String::new(), String::new())
-        };
-        let store_statuses = self
-            .store_statuses
-            .as_ref()
-            .map(|ss| ss.lock().unwrap().values().cloned().collect());
+        let cards_done = if kind == "fetch" { self.cards_done } else { 0 };
+        let store_statuses = self.store_statuses.as_ref().map(|ss| {
+            ss.lock()
+                .unwrap()
+                .values()
+                .cloned()
+                .map(|mut status| {
+                    // CardMarket has one worker with Norwegian and
+                    // international sub-endpoints. Expose one aggregate
+                    // status while keeping result identifiers distinct.
+                    if status.store == "cardmarket.com-no" || status.store == "cardmarket.com-int" {
+                        status.store = "cardmarket.com".into();
+                    }
+                    status
+                })
+                .collect()
+        });
 
         let (revision, updates, completed_cards) = if self.kind == JobKind::Fetch {
             let after =
@@ -328,8 +316,6 @@ impl Job {
             revision,
             cards_done,
             cards_total: self.cards_total,
-            current_store,
-            current_card,
             tolerance_done: self.tolerance_done,
             tolerance_total: self.tolerance_total,
             combos_done,
@@ -683,9 +669,7 @@ async fn start_fetch(
         }
     }
 
-    let cards_total = cards.len() * stores.len();
-    let cards_done = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let current = Arc::new(Mutex::new((String::new(), String::new())));
+    let cards_total = cards.len();
 
     // Build per-store status map — all stores start as "pending".
     let store_statuses: Arc<Mutex<HashMap<String, StoreStatus>>> = Arc::new(Mutex::new(
@@ -725,10 +709,6 @@ async fn start_fetch(
         created_at: std::time::Instant::now(),
         cards_done: 0,
         cards_total,
-        current_store: String::new(),
-        current_card: String::new(),
-        progress_done: Some(cards_done.clone()),
-        progress_current: Some(current.clone()),
         tolerance_done: 0,
         tolerance_total: 0,
         combos_total: 0,
@@ -755,8 +735,6 @@ async fn start_fetch(
     let stores_arc = state.stores.clone();
     let stores_indices = stores;
     let cards_for_thread = cards.clone();
-    let cards_done = cards_done.clone();
-    let current = current.clone();
     let unrecognized_for_job = unrecognized.clone();
     let max_per_store = req.max_per_store;
     let store_statuses_clone = store_statuses.clone();
@@ -772,8 +750,6 @@ async fn start_fetch(
             stores_arc.clone(),
             &stores_indices,
             cache.clone(),
-            cards_done,
-            current,
             store_statuses_clone,
             job_ref.clone(),
             max_per_store,
@@ -975,10 +951,6 @@ async fn start_wizard(
         created_at: std::time::Instant::now(),
         cards_done: 0,
         cards_total: 0,
-        current_store: String::new(),
-        current_card: String::new(),
-        progress_done: None,
-        progress_current: None,
         tolerance_done: 0,
         tolerance_total,
         combos_total,
@@ -1204,18 +1176,16 @@ fn publish_fetch_card(
         card: card_name.to_string(),
         results: card_results,
     });
+    j.cards_done += 1;
 }
 
 /// Run the search across stores in parallel (one thread per store, same as
-/// the CLI).  Increments `cards_done` (atomic) after each card.  Updates
-/// `current` (store_name, card_name) under a mutex for the progress display.
+/// the CLI). Reports each store's completed card to the shared job state.
 fn run_search_parallel(
     cards: &[String],
     all_stores: Arc<Vec<Box<dyn Store>>>,
     store_indices: &[usize],
     cache: Option<Arc<Cache>>,
-    cards_done: Arc<std::sync::atomic::AtomicUsize>,
-    current: Arc<Mutex<(String, String)>>,
     store_statuses: Arc<Mutex<HashMap<String, StoreStatus>>>,
     job: Arc<Mutex<Job>>,
     max_per_store: usize,
@@ -1229,8 +1199,6 @@ fn run_search_parallel(
         let cards = cards_arc.clone();
         let stores = all_stores.clone();
         let cache = cache.clone();
-        let cards_done = cards_done.clone();
-        let current = current.clone();
         let store_statuses = store_statuses.clone();
         let job = job.clone();
 
@@ -1258,11 +1226,6 @@ fn run_search_parallel(
 
             for card_name in cards.iter() {
                 let mut card_failed = false;
-                {
-                    let mut cur = current.lock().unwrap();
-                    cur.0 = store_name.clone();
-                    cur.1 = card_name.clone();
-                }
 
                 let cache_keys = store.cache_keys();
                 let mut results_for_card: Vec<StoreResult> = Vec::new();
@@ -1354,8 +1317,6 @@ fn run_search_parallel(
                         break;
                     }
                 }
-
-                cards_done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
 
             // Mark store as done.

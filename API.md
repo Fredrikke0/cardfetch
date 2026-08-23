@@ -273,10 +273,8 @@ return incremental fetch fields.
   "status": "running",
   "kind": "fetch",
   "revision": 3,
-  "cards_done": 12,
-  "cards_total": 560,
-  "current_store": "outland.no",
-  "current_card": "Lightning Bolt",
+  "cards_done": 1,
+  "cards_total": 20,
   "tolerance_done": 0,
   "tolerance_total": 0,
   "combos_done": 0,
@@ -286,7 +284,7 @@ return incremental fetch fields.
     { "store": "finn.no",          "status": "fetching", "cards_found": 1,  "cards_failed": 0 },
     { "store": "collectible.no",  "status": "pending",  "cards_found": 0,  "cards_failed": 0 },
     { "store": "adamstuenretro.no","status": "pending",  "cards_found": 0,  "cards_failed": 0 },
-    { "store": "cardmarket.com-no", "status": "pending",  "cards_found": 0,  "cards_failed": 0 }
+    { "store": "cardmarket.com",    "status": "pending",  "cards_found": 0,  "cards_failed": 0 }
   ],
   "updates": {
     "Lightning Bolt": [
@@ -304,8 +302,6 @@ return incremental fetch fields.
   "kind": "wizard",
   "cards_done": 0,
   "cards_total": 0,
-  "current_store": "",
-  "current_card": "",
   "tolerance_done": 1,
   "tolerance_total": 3,
   "combos_done": 0,
@@ -320,8 +316,6 @@ return incremental fetch fields.
   "kind": "wizard",
   "cards_done": 0,
   "cards_total": 0,
-  "current_store": "",
-  "current_card": "",
   "tolerance_done": 1,
   "tolerance_total": 3,
   "combos_done": 1847,
@@ -357,10 +351,8 @@ frontend can display a good solution without waiting for the exhaustive pass.
 | `revision` | fetch | Monotonic cursor. Send as `after` on the next poll. Starts at 0. |
 | `updates` | fetch | Newly completed cards since the requested `after` cursor. Map of card name to listings; may be empty. |
 | `completed_cards` | fetch | Newly completed canonical card names, including cards with no listings. |
-| `cards_done` | fetch | Card×store pairs processed so far |
-| `cards_total` | fetch | Total card×store pairs. Progress% = done/total×100 |
-| `current_store` | fetch | Store currently being queried (e.g. `"outland.no"`) |
-| `current_card` | fetch | Card currently being searched |
+| `cards_done` | fetch | Cards for which every selected store has finished processing |
+| `cards_total` | fetch | Total number of cards. Progress% = done/total×100 |
 | `tolerance_done` | wizard | Tolerance levels completed in current phase |
 | `tolerance_total` | wizard | Total tolerance levels to try |
 | `combos_done` | wizard | Store-swap trials attempted so far (phase 2) |
@@ -368,7 +360,7 @@ frontend can display a good solution without waiting for the exhaustive pass.
 | `partial_result` | wizard | Heuristic result, available early while exhaustive runs in background |
 | `result` | both | Final result object (only when `"done"`) — matches the `/fetch` or `/wizard` response format |
 | `error` | both | Error message (only when `"failed"`) |
-| `store_statuses` | fetch | Per-store progress breakdown. Status: `"pending"` → `"fetching"` → `"done"`. `cards_found` is total listing count for that store so far; `cards_failed` is the number of cards that could not be fetched (errored or skipped due to a block) — distinct from a clean empty result. Present on every fetch-job poll. |
+| `store_statuses` | fetch | Per-store progress breakdown. Status: `"pending"` → `"fetching"` → `"done"`. `cardmarket.com` is an aggregate for both CardMarket endpoints. `cards_found` is total listing count for that store so far; `cards_failed` is the number of cards that could not be fetched (errored or skipped due to a block) — distinct from a clean empty result. Present on every fetch-job poll. |
 
 **Done response (fetch):**
 ```json
@@ -376,17 +368,15 @@ frontend can display a good solution without waiting for the exhaustive pass.
   "status": "done",
   "kind": "fetch",
   "revision": 100,
-  "cards_done": 560,
-  "cards_total": 560,
-  "current_store": "outland.no",
-  "current_card": "Lightning Bolt",
+  "cards_done": 20,
+  "cards_total": 20,
   "tolerance_done": 0,
   "tolerance_total": 0,
   "combos_done": 0,
   "combos_total": 0,
   "store_statuses": [
     { "store": "outland.no",       "status": "done", "cards_found": 145, "cards_failed": 0  },
-    { "store": "cardmarket.com-no", "status": "done", "cards_found": 82,  "cards_failed": 2  }
+    { "store": "cardmarket.com",    "status": "done", "cards_found": 82,  "cards_failed": 2  }
   ],
   "result": {
     "r": {
@@ -410,8 +400,6 @@ frontend can display a good solution without waiting for the exhaustive pass.
   "kind": "wizard",
   "cards_done": 0,
   "cards_total": 0,
-  "current_store": "",
-  "current_card": "",
   "tolerance_done": 3,
   "tolerance_total": 3,
   "combos_done": 9000,
@@ -446,8 +434,6 @@ The `result.r` array contains up to **3 solutions**, sorted best-first.
   "kind": "wizard",
   "cards_done": 0,
   "cards_total": 0,
-  "current_store": "",
-  "current_card": "",
   "tolerance_done": 1,
   "tolerance_total": 3,
   "combos_done": 0,
