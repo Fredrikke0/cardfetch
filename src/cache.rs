@@ -106,23 +106,6 @@ impl Cache {
         )
         .context("Failed to create tables")?;
 
-        // Normalize CardMarket identifiers written by older versions. The API
-        // now encodes the seller category in the store name itself.
-        conn.execute(
-            "UPDATE listings
-             SET store_name = REPLACE(store_name, 'cardmarket-int.com:', 'cardmarket.com-int:')
-             WHERE store_name LIKE 'cardmarket-int.com:%'",
-            [],
-        )
-        .context("Failed to migrate international CardMarket identifiers")?;
-        conn.execute(
-            "UPDATE listings
-             SET store_name = REPLACE(store_name, 'cardmarket.com:', 'cardmarket.com-no:')
-             WHERE store_name LIKE 'cardmarket.com:%'",
-            [],
-        )
-        .context("Failed to migrate Norwegian CardMarket identifiers")?;
-
         Ok(Cache {
             conn: Mutex::new(conn),
         })
