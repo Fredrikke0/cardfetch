@@ -11,13 +11,8 @@ pub(crate) const EUR_TO_NOK: f64 = 11.0;
 
 /// VAT multiplier for international orders (25% on price + shipping).
 /// CardMarket adds this for powersellers/professionals shipping to Norway;
-/// we include it in the card price, and the wizard adds it to shipping.
+/// it is included in the fetched card prices and shipping estimates.
 pub(crate) const VAT_MULTIPLIER: f64 = 1.25;
-
-/// Customs declaration fee for private international sellers (300 kr in oere).
-/// Private sellers don't handle VAT at the border, so Posten charges this
-/// flat fee per shipment on top of the 25% import VAT.
-pub(crate) const CUSTOMS_FEE: u64 = 30000;
 
 // ── Shipping tiers ────────────────────────────────────────────────────────────
 
@@ -66,7 +61,6 @@ pub(crate) fn extract_seller_name(store_name: &str) -> &str {
     store_name
         .strip_prefix("cardmarket.com: ")
         .or_else(|| store_name.strip_prefix("cardmarket-int.com: "))
-        .or_else(|| store_name.strip_prefix("cardmarket-int-private.com: "))
         .unwrap_or(store_name)
 }
 
@@ -96,20 +90,7 @@ pub(crate) fn shipping_for(store_name: &str) -> ShippingInfo {
             card_surcharge: NO_CARD_SURCHARGE,
         };
     }
-    if store_name.starts_with("cardmarket-int-private.com:") {
-        // ── Private international: same base as professional, plus customs fee ─
-        let seller = store_name
-            .strip_prefix("cardmarket-int-private.com: ")
-            .unwrap_or("");
-        let prof_base = int_professional_shipping_base(seller);
-        return ShippingInfo {
-            base: (prof_base as u64 + CUSTOMS_FEE) as u32,
-            free_threshold: 0,
-            min_order: 0,
-            card_limit: CARD_TIER_THRESHOLD,
-            card_surcharge: INT_CARD_SURCHARGE,
-        };
-    }
+
     if store_name.starts_with("cardmarket-int.com:") {
         let seller = store_name
             .strip_prefix("cardmarket-int.com: ")
@@ -191,8 +172,7 @@ pub(crate) fn shipping_for(store_name: &str) -> ShippingInfo {
 }
 
 /// Per-seller base shipping cost for international professional CardMarket sellers
-/// (all include 25% VAT).  Extracted so private-seller lookup can reuse it
-/// without the recursive allocation.
+/// (all include 25% VAT).
 fn int_professional_shipping_base(seller: &str) -> u32 {
     // Sellers that require tracked parcels: 16 EUR + 25% VAT = 220 kr.
     if seller.eq_ignore_ascii_case("MagicBarcelona") || seller.eq_ignore_ascii_case("Mazvigosl") {
@@ -297,26 +277,5 @@ mod tests {
         assert!(is_blacklisted("Goat-enterprise"));
         assert!(is_blacklisted("goat-enterprise"));
         assert!(is_blacklisted("GOAT-ENTERPRISE"));
-    }
-
-    #[test]
-    fn test_shipping_lookup_private_int_default() {
-        let s = shipping_for("cardmarket-int-private.com: UnknownSeller");
-        // Default int shipping (3750) + customs fee (30000) = 33750
-        assert_eq!(s.base, 33750);
-    }
-
-    #[test]
-    fn test_shipping_lookup_private_int_mazvigosl() {
-        let s = shipping_for("cardmarket-int-private.com: Mazvigosl");
-        // Mazvigosl shipping (22000) + customs fee (30000) = 52000
-        assert_eq!(s.base, 52000);
-    }
-
-    #[test]
-    fn test_shipping_lookup_private_int_hamelin() {
-        let s = shipping_for("cardmarket-int-private.com: HamelinGames");
-        // HamelinGames shipping (3575) + customs fee (30000) = 33575
-        assert_eq!(s.base, 33575);
     }
 }

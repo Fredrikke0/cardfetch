@@ -19,7 +19,6 @@ and the optional `c` field is the **CardMarket category**:
 |---|---|---|
 | `"n"` | Norwegian seller | `cardmarket.com: {s}` |
 | `"i"` | International powerseller | `cardmarket-int.com: {s}` |
-| `"p"` | International private seller | `cardmarket-int-private.com: {s}` |
 | _(absent)_ | Not CardMarket | Use `s` as-is (e.g. `"outland.no"`) |
 
 **Example:**
@@ -108,7 +107,7 @@ Behavior depends on `cache_only`:
 | `s` | `string` | Store identifier (see [Data model](#data-model-store-identifiers)). |
 | `p` | `number` | Price in integer øre. Divide by 100 to display. |
 | `u` | `string` | Full URL to the listing. |
-| `c` | `string?` | CardMarket category: `"n"`, `"i"`, or `"p"`. Absent for non-CM stores. |
+| `c` | `string?` | CardMarket category: `"n"` or `"i"`. Absent for non-CM stores. |
 
 **Response (some uncached — background job):**
 ```json
@@ -156,7 +155,6 @@ The frontend should display `partial_result` as soon as it appears and swap to
 {
   "cards": ["Lightning Bolt", "Counterspell"],
   "tolerance": 2,
-  "eu_destination": false,
   "strategy": "cheapest"
 }
 ```
@@ -165,7 +163,6 @@ The frontend should display `partial_result` as soon as it appears and swap to
 |---|---|---|---|
 | `cards` | `string[]` | — | Max 100. Must have been fetched first. |
 | `tolerance` | `number` | `0` | Max cards the solution may skip. **Max 5.** |
-| `eu_destination` | `boolean` | `false` | Removes 25% VAT from non-Norwegian sellers. |
 | `strategy` | `string` | `"cheapest"` | `"cheapest"` or `"simplest"` |
 
 **Response (cached solution hit — no job):**
@@ -210,7 +207,7 @@ score). Each solution object has the same shape:
 | `s` | `string?` | Store identifier (see [Data model](#data-model-store-identifiers)). `null`/absent if skipped. |
 | `p` | `number?` | Price in øre. `null`/absent if skipped. |
 | `u` | `string?` | Listing URL. `null`/absent if skipped. |
-| `t` | `string?` | CardMarket category (`"n"`/`"i"`/`"p"`). Absent for non-CM or skipped cards. |
+| `t` | `string?` | CardMarket category (`"n"`/`"i"`). Absent for non-CM or skipped cards. |
 
 Skipped cards have only the `c` field — all other fields are omitted.
 
@@ -221,7 +218,7 @@ Skipped cards have only the `c` field — all other fields are omitted.
 | `n` | `string` | Store identifier (see [Data model](#data-model-store-identifiers)). |
 | `ct` | `number` | Card subtotal for this store (øre). |
 | `sh` | `number` | Shipping cost for this store (øre). |
-| `c` | `string?` | CardMarket category (`"n"`/`"i"`/`"p"`). Absent for non-CM stores. |
+| `c` | `string?` | CardMarket category (`"n"`/`"i"`). Absent for non-CM stores. |
 
 **Response (cache miss — background job):**
 ```json

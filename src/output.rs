@@ -1,4 +1,3 @@
-use crate::shipping;
 use crate::stores::StoreResult;
 use crate::wizard::WizardSolution;
 use std::collections::{BTreeMap, HashMap};
@@ -7,9 +6,6 @@ use std::collections::{BTreeMap, HashMap};
 /// - Strip trailing ".no" / ".com" / ".net" / ".org"
 /// - Replace "cardmarket.com:" with "CM:"
 fn abbreviate(name: &str) -> String {
-    if let Some(seller) = name.strip_prefix("cardmarket-int-private.com:") {
-        return format!("CM-PRIV: {seller}");
-    }
     if let Some(seller) = name.strip_prefix("cardmarket-int.com:") {
         return format!("CM-INT: {seller}");
     }
@@ -30,9 +26,6 @@ fn abbreviate(name: &str) -> String {
 
 /// Visible width of `abbreviate(name)` without allocating.
 fn abbreviate_len(name: &str) -> usize {
-    if let Some(seller) = name.strip_prefix("cardmarket-int-private.com:") {
-        return 9 + seller.len(); // "CM-PRIV: "
-    }
     if let Some(seller) = name.strip_prefix("cardmarket-int.com:") {
         return 7 + seller.len(); // "CM-INT: "
     }
@@ -92,7 +85,6 @@ pub fn print_table<'a>(cards: &'a [String], grouped: &'a HashMap<&str, Vec<&'a S
         let (cm_results, store_results): (Vec<_>, Vec<_>) = results.iter().partition(|r| {
             r.store_name.starts_with("cardmarket.com:")
                 || r.store_name.starts_with("cardmarket-int.com:")
-                || r.store_name.starts_with("cardmarket-int-private.com:")
         });
         if !store_results.is_empty() {
             non_cm.insert(card, store_results);
@@ -316,12 +308,9 @@ fn print_cardmarket_section(cards: &[String], cm_grouped: &HashMap<&str, Vec<&St
     // Bucket sellers by category.
     let mut no_sellers: Vec<&str> = Vec::new();
     let mut int_sellers: Vec<&str> = Vec::new();
-    let mut priv_sellers: Vec<&str> = Vec::new();
 
     for &seller in seller_cards.keys() {
-        if seller.starts_with("cardmarket-int-private.com:") {
-            priv_sellers.push(seller);
-        } else if seller.starts_with("cardmarket-int.com:") {
+        if seller.starts_with("cardmarket-int.com:") {
             int_sellers.push(seller);
         } else if seller.starts_with("cardmarket.com:") {
             no_sellers.push(seller);
@@ -337,16 +326,14 @@ fn print_cardmarket_section(cards: &[String], cm_grouped: &HashMap<&str, Vec<&St
     };
     no_sellers.sort_by(sort_by_count);
     int_sellers.sort_by(sort_by_count);
-    priv_sellers.sort_by(sort_by_count);
 
     // Pick at least one from each non-empty category, then fill remaining
     // slots (up to MAX_SHOWN) by overall ranking.
     const MAX_SHOWN: usize = 1;
 
-    let categories: [(&str, &Vec<&str>); 3] = [
+    let categories: [(&str, &Vec<&str>); 2] = [
         ("Norwegian sellers", &no_sellers),
         ("Int Powersellers", &int_sellers),
-        ("Int Private sellers", &priv_sellers),
     ];
 
     let hline = "=".repeat(50);
@@ -424,7 +411,6 @@ pub fn print_wizard_summary(
     solutions: &[(usize, WizardSolution)],
     strategy: &str,
     wanted_cards: &[String],
-    eu_destination: bool,
 ) {
     let total_cards = wanted_cards.len();
 
@@ -437,28 +423,20 @@ pub fn print_wizard_summary(
         "  Purchase Wizard \u{2014} {} Strategy",
         strategy_label(strategy)
     );
-    println!(
-        "  {total_cards} wanted cards, {} cached sellers{}",
-        {
-            let count: usize = solutions
-                .first()
-                .map(|(_, s)| s.store_names.len())
-                .unwrap_or(0);
-            count
-        },
-        if eu_destination {
-            "  (EU destination)"
-        } else {
-            ""
-        }
-    );
+    println!("  {total_cards} wanted cards, {} cached sellers", {
+        let count: usize = solutions
+            .first()
+            .map(|(_, s)| s.store_names.len())
+            .unwrap_or(0);
+        count
+    });
     println!("{banner}");
     println!();
 
     // ── Summary table ──────────────────────────────────────────────────
     println!(
-        "  {:>9}  {:>6}  {:>5}  {:>9}  {:>8}  {:>14}  {:>9}  {:>10}",
-        "Tolerance", "Stores", "Found", "Cards", "Shipping", "Total", "Per card", "EU price",
+        "  {:>9}  {:>6}  {:>5}  {:>9}  {:>8}  {:>14}  {:>9}",
+        "Tolerance", "Stores", "Found", "Cards", "Shipping", "Total", "Per card",
     );
     let sep = "\u{2500}".repeat(84);
     println!("  {sep}");
@@ -468,15 +446,8 @@ pub fn print_wizard_summary(
         let grand = sol.total_card_cost + sol.total_shipping;
         let avg = if found > 0 { grand / found as u64 } else { 0 };
 
-        let eu_str = if eu_destination {
-            "\u{2014}".to_string()
-        } else {
-            let eu_total = compute_eu_cost(sol);
-            format_price(eu_total)
-        };
-
         println!(
-            "  {:>9}  {:>6}  {:>5}  {:>9}  {:>8}  {:>14}  {:>9}  {:>10}",
+            "  {:>9}  {:>6}  {:>5}  {:>9}  {:>8}  {:>14}  {:>9}",
             t,
             sol.num_stores,
             format!("{}/{}", found, total_cards),
@@ -484,7 +455,6 @@ pub fn print_wizard_summary(
             format_price(sol.total_shipping),
             format_price(grand),
             format_price(avg),
-            eu_str,
         );
     }
     println!();
@@ -494,42 +464,6 @@ pub fn print_wizard_summary(
         return;
     };
     print_wizard_table(max_sol, strategy, *max_t);
-}
-
-/// Compute what the total cost would be with EU destination pricing.
-/// Strips 25% VAT from international CardMarket card prices and shipping,
-/// and removes the customs fee from private international sellers.
-fn compute_eu_cost(sol: &WizardSolution) -> u64 {
-    let mut card_total: u64 = 0;
-    for (_, assignment) in &sol.assignments {
-        if let Some((store_name, price, _)) = assignment {
-            if store_name.starts_with("cardmarket-int.com:")
-                || store_name.starts_with("cardmarket-int-private.com:")
-            {
-                card_total += (*price as f64 / shipping::VAT_MULTIPLIER).round() as u64;
-            } else {
-                card_total += *price as u64;
-            }
-        }
-    }
-
-    let mut shipping_total: u64 = 0;
-    for (si, store_name) in sol.store_names.iter().enumerate() {
-        let s = sol.shipping_costs[si] as u64;
-        if s == 0 {
-            continue;
-        }
-        if store_name.starts_with("cardmarket-int-private.com:") {
-            let base = s.saturating_sub(shipping::CUSTOMS_FEE);
-            shipping_total += (base as f64 / shipping::VAT_MULTIPLIER).round() as u64;
-        } else if store_name.starts_with("cardmarket-int.com:") {
-            shipping_total += (s as f64 / shipping::VAT_MULTIPLIER).round() as u64;
-        } else {
-            shipping_total += s;
-        }
-    }
-
-    card_total + shipping_total
 }
 
 /// Print purchase wizard result in a per-store format.

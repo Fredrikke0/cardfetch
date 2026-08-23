@@ -45,7 +45,6 @@ pub struct Cache {
 pub struct SaveWizardParams<'a> {
     pub strategy: &'a str,
     pub tolerance: usize,
-    pub eu_destination: bool,
     pub was_exhaustive: bool,
     pub rank: usize,
     pub solution: &'a WizardSolution,
@@ -81,7 +80,6 @@ impl Cache {
                 id              INTEGER PRIMARY KEY AUTOINCREMENT,
                 strategy        TEXT NOT NULL,
                 tolerance       INTEGER NOT NULL,
-                eu_destination  INTEGER NOT NULL DEFAULT 0,
                 was_exhaustive  INTEGER NOT NULL DEFAULT 0,
                 rank            INTEGER NOT NULL DEFAULT 1,
                 num_stores      INTEGER NOT NULL,
@@ -95,7 +93,7 @@ impl Cache {
                 card_names      TEXT NOT NULL DEFAULT '',
                 created_at      INTEGER NOT NULL,
                 is_current      INTEGER NOT NULL DEFAULT 0,
-                UNIQUE(strategy, tolerance, eu_destination, rank)
+                UNIQUE(strategy, tolerance, rank)
             );
             CREATE INDEX IF NOT EXISTS idx_wizard_solutions_strat
                 ON wizard_solutions(strategy, tolerance);
@@ -394,7 +392,7 @@ impl Cache {
     // ── Wizard solution history ───────────────────────────────────────────
 
     /// Save a wizard solution.  Uses INSERT OR REPLACE so only the best
-    /// solution per (strategy, tolerance, eu_destination) survives.
+    /// solution per (strategy, tolerance) survives.
     pub fn save_wizard_solution(&self, params: &SaveWizardParams<'_>) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         let now = epoch_secs();
@@ -410,15 +408,14 @@ impl Cache {
 
         conn.execute(
             "INSERT OR REPLACE INTO wizard_solutions
-                (strategy, tolerance, eu_destination, was_exhaustive, rank,
+                (strategy, tolerance, was_exhaustive, rank,
                  num_stores, num_found, num_skipped,
                  total_card_cost, total_shipping, total_cost, per_card_cost,
                  assignments_json, card_names, created_at, is_current)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 1)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1)",
             rusqlite::params![
                 params.strategy,
                 params.tolerance as i64,
-                params.eu_destination as i64,
                 params.was_exhaustive as i64,
                 params.rank as i64,
                 params.solution.num_stores as i64,
@@ -438,15 +435,11 @@ impl Cache {
 
     /// Mark all solutions for the given strategy as not-current (prior to
     /// a new wizard run).
-    pub fn clear_current_solutions(
-        &self,
-        strategy: &str,
-        eu_destination: bool,
-    ) -> anyhow::Result<()> {
+    pub fn clear_current_solutions(&self, strategy: &str) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE wizard_solutions SET is_current = 0 WHERE strategy = ?1 AND eu_destination = ?2",
-            rusqlite::params![strategy, eu_destination as i64],
+            "UPDATE wizard_solutions SET is_current = 0 WHERE strategy = ?1",
+            rusqlite::params![strategy],
         )?;
         Ok(())
     }
@@ -487,10 +480,7 @@ impl Cache {
             .any(|n| shipping::is_blacklisted(shipping::extract_seller_name(n)));
 
         if has_blacklisted {
-            // Only delete non-EU solutions — blacklisted sellers may still
-            // ship within the EU, so EU-destination solutions are valid.
-            let deleted =
-                conn.execute("DELETE FROM wizard_solutions WHERE eu_destination = 0", [])?;
+            let deleted = conn.execute("DELETE FROM wizard_solutions", [])?;
             // Also delete the blacklisted listings themselves so this is a
             // one-time cleanup — the next scraper run will re-fetch them,
             // but the wizard won't keep re-pruning on every invocation.
@@ -509,12 +499,11 @@ impl Cache {
     }
 
     /// Load the best-ever solution (lowest total_cost) for each tolerance
-    /// of the given strategy and EU destination.  Returns a map: tolerance → record.
+    /// of the given strategy. Returns a map: tolerance → record.
     /// Only solutions whose card list exactly matches `card_names` are returned.
     pub fn load_best_solutions(
         &self,
         strategy: &str,
-        eu_destination: bool,
         card_names: &[String],
     ) -> anyhow::Result<HashMap<usize, WizardHistory>> {
         let conn = self.conn.lock().unwrap();
@@ -524,28 +513,24 @@ impl Cache {
                     total_cost, assignments_json
              FROM wizard_solutions
              WHERE strategy = ?1
-               AND eu_destination = ?2
-               AND card_names = ?3
+               AND card_names = ?2
              ORDER BY total_cost ASC",
         )?;
 
         let mut map = HashMap::new();
         let rows: Vec<WizardHistory> = stmt
-            .query_map(
-                rusqlite::params![strategy, eu_destination as i64, card_names_str],
-                |row| {
-                    let json_str: String = row.get(4)?;
-                    let raw_choices: Vec<Option<usize>> =
-                        serde_json::from_str(&json_str).unwrap_or_default();
-                    Ok(WizardHistory {
-                        tolerance: row.get::<_, i64>(0)? as usize,
-                        num_stores: row.get::<_, i64>(1)? as usize,
-                        num_skipped: row.get::<_, i64>(2)? as usize,
-                        total_cost: row.get::<_, i64>(3)? as u64,
-                        raw_choices,
-                    })
-                },
-            )?
+            .query_map(rusqlite::params![strategy, card_names_str], |row| {
+                let json_str: String = row.get(4)?;
+                let raw_choices: Vec<Option<usize>> =
+                    serde_json::from_str(&json_str).unwrap_or_default();
+                Ok(WizardHistory {
+                    tolerance: row.get::<_, i64>(0)? as usize,
+                    num_stores: row.get::<_, i64>(1)? as usize,
+                    num_skipped: row.get::<_, i64>(2)? as usize,
+                    total_cost: row.get::<_, i64>(3)? as u64,
+                    raw_choices,
+                })
+            })?
             .filter_map(|r| r.ok())
             .collect();
 
@@ -565,7 +550,6 @@ impl Cache {
         &self,
         strategy: &str,
         tolerance: usize,
-        eu_destination: bool,
         card_names: &[String],
     ) -> anyhow::Result<Vec<(WizardHistory, bool)>> {
         let conn = self.conn.lock().unwrap();
@@ -574,19 +558,14 @@ impl Cache {
             "SELECT tolerance, num_stores, num_skipped,
                     total_cost, assignments_json, was_exhaustive
              FROM wizard_solutions
-             WHERE strategy = ?1 AND tolerance = ?2 AND eu_destination = ?3
-               AND card_names = ?4
+             WHERE strategy = ?1 AND tolerance = ?2
+               AND card_names = ?3
              ORDER BY total_cost ASC",
         )?;
 
         let rows: Vec<(WizardHistory, bool)> = stmt
             .query_map(
-                rusqlite::params![
-                    strategy,
-                    tolerance as i64,
-                    eu_destination as i64,
-                    card_names_str
-                ],
+                rusqlite::params![strategy, tolerance as i64, card_names_str],
                 |row| {
                     let json_str: String = row.get(4)?;
                     let raw_choices: Vec<Option<usize>> =

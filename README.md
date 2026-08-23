@@ -63,7 +63,7 @@ cardfetch --input "Lightning Bolt"
 | `--wizard` | Run purchase optimizer (reads from cache) |
 | `--tolerance <N>` | Max cards the wizard may skip (default 0) |
 | `--strategy <cheapest\|simplest>` | Optimization goal (default cheapest) |
-| `--eu-destination` | Assume EU delivery — removes 25% VAT from non-Norwegian sellers |
+
 | `--exhaustive` | Guaranteed optimal (≤12 cards only, slow) |
 | `--verbose`, `-v` | Print per-request diagnostics |
 | `--server` | Start HTTP API server |

@@ -75,8 +75,8 @@ pub trait Store: Send + Sync {
     fn timeout_secs(&self) -> u64;
 
     /// Cache keys for this store.  Stores that search multiple independent
-    /// endpoints (e.g. CardMarket, which has separate Norwegian, international
-    /// powerseller, and international private searches) return one key per
+    /// endpoints (e.g. CardMarket, which has separate Norwegian and
+    /// international powerseller searches) return one key per
     /// endpoint so each can be cached independently.
     fn cache_keys(&self) -> Vec<String> {
         vec![self.name().to_string()]

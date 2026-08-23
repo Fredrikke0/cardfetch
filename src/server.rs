@@ -47,8 +47,6 @@ pub struct WizardRequest {
     pub cards: Vec<String>,
     #[serde(default)]
     pub tolerance: usize,
-    #[serde(default)]
-    pub eu_destination: bool,
     #[serde(default = "default_strategy")]
     pub strategy: String,
 }
@@ -60,12 +58,10 @@ fn default_strategy() -> String {
 // ── Response types ───────────────────────────────────────────────────────────
 
 /// Normalize a CardMarket store name: returns (seller_name, category)
-/// where category is "n" (Norwegian), "i" (int powerseller), "p" (int private),
+/// where category is "n" (Norwegian), "i" (int powerseller),
 /// or None for non-CardMarket stores.
 fn split_cm_store(store_name: &str) -> (&str, Option<&'static str>) {
-    if let Some(seller) = store_name.strip_prefix("cardmarket-int-private.com: ") {
-        (seller, Some("p"))
-    } else if let Some(seller) = store_name.strip_prefix("cardmarket-int.com: ") {
+    if let Some(seller) = store_name.strip_prefix("cardmarket-int.com: ") {
         (seller, Some("i"))
     } else if let Some(seller) = store_name.strip_prefix("cardmarket.com: ") {
         (seller, Some("n"))
@@ -85,7 +81,7 @@ pub struct CardResultEntry {
     /// Full URL to the listing.
     #[serde(rename = "u")]
     pub url: String,
-    /// CardMarket category: "n" (Norwegian), "i" (int powerseller), "p" (int private).
+    /// CardMarket category: "n" (Norwegian) or "i" (int powerseller).
     /// Absent for non-CardMarket stores.
     #[serde(rename = "c", skip_serializing_if = "Option::is_none")]
     pub category: Option<&'static str>,
@@ -449,9 +445,7 @@ fn all_cache_pairs(
 /// CardMarket sub-stores collapse to their base prefix while
 /// other stores use the full name.
 fn store_cache_key(store_name: &str) -> &str {
-    if store_name.starts_with("cardmarket-int-private.com") {
-        "cardmarket-int-private.com"
-    } else if store_name.starts_with("cardmarket-int.com") {
+    if store_name.starts_with("cardmarket-int.com") {
         "cardmarket-int.com"
     } else if store_name.starts_with("cardmarket.com") {
         "cardmarket.com"
@@ -864,7 +858,7 @@ async fn start_wizard(
     // Only use cached solutions if they were computed exhaustively.
     // Non-exhaustive cache entries are stale and will be replaced.
     let cached = cache
-        .get_cached_solutions(strategy_name, tolerance, req.eu_destination, &cards)
+        .get_cached_solutions(strategy_name, tolerance, &cards)
         .map_err(|e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -875,8 +869,7 @@ async fn start_wizard(
     if !cached.is_empty() {
         let can_use_cache = cached.iter().any(|(_, was_exhaustive)| *was_exhaustive);
         if can_use_cache {
-            let input =
-                wizard::WizardInput::from_results_and_wants(listings, &cards, req.eu_destination);
+            let input = wizard::WizardInput::from_results_and_wants(listings, &cards);
             let config = WizardConfig {
                 strategy,
                 tolerance,
@@ -896,7 +889,7 @@ async fn start_wizard(
 
     let tolerance_total = tolerance + 1;
 
-    let input = wizard::WizardInput::from_results_and_wants(listings, &cards, req.eu_destination);
+    let input = wizard::WizardInput::from_results_and_wants(listings, &cards);
     let candidates = wizard::select_candidate_stores(&input);
     // Estimate store-swap trials: candidates × (add + swap + remove) × iters
     let n_c = candidates.len() as u64;
@@ -943,7 +936,7 @@ async fn start_wizard(
 
     let job_ref = job.clone();
     let cache_clone = cache.clone();
-    let eu = req.eu_destination;
+
     let unrecognized_for_job = unrecognized.clone();
 
     std::thread::spawn(move || {
@@ -1053,7 +1046,7 @@ async fn start_wizard(
             let _ = cache_clone.save_wizard_solution(&SaveWizardParams {
                 strategy: strategy_name,
                 tolerance: *t,
-                eu_destination: eu,
+
                 was_exhaustive: true, // always exhaustive now
                 rank: *rank,
                 solution: sol,

@@ -89,13 +89,9 @@ impl WizardInput {
     pub(crate) fn from_results_and_wants(
         results: Vec<StoreResult>,
         wanted_cards: &[String],
-        eu_destination: bool,
     ) -> Self {
-        // Filter out blacklisted sellers (don't ship to Norway) unless the
-        // destination is within the EU, where they may ship.
-        let results: Vec<StoreResult> = if eu_destination {
-            results
-        } else {
+        // Filter out blacklisted sellers that don't ship to Norway.
+        let results: Vec<StoreResult> = {
             let mut blacklisted: Vec<String> = Vec::new();
             let filtered: Vec<StoreResult> = results
                 .into_iter()
@@ -132,7 +128,7 @@ impl WizardInput {
         let mut card_map: HashMap<String, Vec<CardOption>> = HashMap::new();
         for r in &results {
             let si = store_idx[&r.store_name];
-            let mut price = r.price;
+            let price = r.price;
 
             // Skip results with no price (e.g. Finn listings that don't
             // specify a price — they default to 0).
@@ -140,13 +136,6 @@ impl WizardInput {
                 continue;
             }
 
-            // If EU destination, strip 25% VAT from international seller prices.
-            if eu_destination
-                && (r.store_name.starts_with("cardmarket-int.com:")
-                    || r.store_name.starts_with("cardmarket-int-private.com:"))
-            {
-                price = (price as f64 / shipping::VAT_MULTIPLIER).round() as u32;
-            }
             card_map
                 .entry(r.card_name.clone())
                 .or_default()
@@ -179,27 +168,10 @@ impl WizardInput {
             });
         }
 
-        let mut shipping: Vec<ShippingInfo> = store_names
+        let shipping: Vec<ShippingInfo> = store_names
             .iter()
             .map(|n| shipping::shipping_for(n))
             .collect();
-
-        // If EU destination, strip VAT and customs fee from international shipping.
-        if eu_destination {
-            for (si, info) in shipping.iter_mut().enumerate() {
-                let name = &store_names[si];
-                if name.starts_with("cardmarket-int-private.com:") {
-                    // Remove VAT from shipping and subtract customs fee.
-                    let base_without_customs =
-                        info.base.saturating_sub(shipping::CUSTOMS_FEE as u32);
-                    info.base =
-                        (base_without_customs as f64 / shipping::VAT_MULTIPLIER).round() as u32;
-                } else if name.starts_with("cardmarket-int.com:") {
-                    // Remove VAT from shipping.
-                    info.base = (info.base as f64 / shipping::VAT_MULTIPLIER).round() as u32;
-                }
-            }
-        }
 
         // Precompute cheapest option per (card, store) as flat arrays.
         let n_stores = store_names.len();
@@ -1090,9 +1062,7 @@ const INT_SATURATION_WINDOW: usize = 40;
 pub(crate) fn select_candidate_stores(input: &WizardInput) -> Vec<usize> {
     let num_stores = input.store_names.len();
     if num_stores <= 40 {
-        return (0..num_stores)
-            .filter(|&si| !input.store_names[si].starts_with("cardmarket-int-private.com:"))
-            .collect();
+        return (0..num_stores).collect();
     }
 
     let n_cards = input.card_count();
@@ -1208,27 +1178,18 @@ pub(crate) fn select_candidate_stores(input: &WizardInput) -> Vec<usize> {
     for ci in 0..input.card_count() {
         if let Some(first_opt) = input.cards[ci].options.first() {
             let si = first_opt.store_idx;
-            if seen.insert(si) && !input.store_names[si].starts_with("cardmarket-int-private.com:")
-            {
+            if seen.insert(si) {
                 candidates.push(si);
             }
         }
     }
 
     // 5. Safety net: for any card not yet covered by candidate stores,
-    //    add its cheapest non-private store.
+    //    add its cheapest store.
     for ci in 0..input.card_count() {
         let covered = candidates.iter().any(|&si| input.has_card(ci, si));
         if !covered {
-            if let Some(best_si) = input.cards[ci]
-                .options
-                .iter()
-                .filter(|o| {
-                    !input.store_names[o.store_idx].starts_with("cardmarket-int-private.com:")
-                })
-                .map(|o| o.store_idx)
-                .next()
-            {
+            if let Some(best_si) = input.cards[ci].options.iter().map(|o| o.store_idx).next() {
                 if seen.insert(best_si) {
                     candidates.push(best_si);
                 }

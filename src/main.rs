@@ -53,11 +53,6 @@ struct Cli {
     #[arg(long, default_value = "0")]
     tolerance: usize,
 
-    /// Assume delivery within the EU — removes 25% VAT and customs fees
-    /// from international CardMarket sellers in the wizard calculation.
-    #[arg(long)]
-    eu_destination: bool,
-
     /// Print verbose diagnostics.
     #[arg(short, long)]
     verbose: bool,
@@ -199,14 +194,10 @@ fn main() -> anyhow::Result<()> {
                 "  [wizard] dropped {pruned} cached solution(s) — they referenced blacklisted sellers"
             );
         }
-        cache.clear_current_solutions(strategy_name, cli.eu_destination)?;
+        cache.clear_current_solutions(strategy_name)?;
 
         // Build input once — warn about uncached cards once.
-        let input = wizard::WizardInput::from_results_and_wants(
-            listings,
-            &unique_cards,
-            cli.eu_destination,
-        );
+        let input = wizard::WizardInput::from_results_and_wants(listings, &unique_cards);
         let uncached: Vec<&str> = input
             .cards
             .iter()
@@ -256,10 +247,8 @@ fn main() -> anyhow::Result<()> {
             "simplest" => "cheapest",
             _ => strategy_name,
         };
-        let mut prev_history =
-            cache.load_best_solutions(strategy_name, cli.eu_destination, &unique_cards)?;
-        let other_history =
-            cache.load_best_solutions(other_strategy, cli.eu_destination, &unique_cards)?;
+        let mut prev_history = cache.load_best_solutions(strategy_name, &unique_cards)?;
+        let other_history = cache.load_best_solutions(other_strategy, &unique_cards)?;
         // Track which tolerances were imported from the other strategy so
         // we can persist them under the current strategy when they beat
         // the current run's results.
@@ -367,7 +356,6 @@ fn main() -> anyhow::Result<()> {
                     cache.save_wizard_solution(&SaveWizardParams {
                         strategy: strategy_name,
                         tolerance: *t,
-                        eu_destination: cli.eu_destination,
                         was_exhaustive: cli.exhaustive,
                         rank: *rank,
                         solution: cur_sol,
@@ -398,7 +386,6 @@ fn main() -> anyhow::Result<()> {
                             cache.save_wizard_solution(&SaveWizardParams {
                                 strategy: strategy_name,
                                 tolerance: *t,
-                                eu_destination: cli.eu_destination,
                                 was_exhaustive: cli.exhaustive,
                                 rank: 1, // rank 1 — this is the best we know
                                 solution: &reconstructed,
@@ -410,7 +397,7 @@ fn main() -> anyhow::Result<()> {
                 }
             }
 
-            output::print_wizard_summary(&merged, strategy_name, &unique_cards, cli.eu_destination);
+            output::print_wizard_summary(&merged, strategy_name, &unique_cards);
         }
 
         eprintln!(
@@ -533,10 +520,8 @@ fn main() -> anyhow::Result<()> {
             let counts = &store_stats[&store_name];
 
             for (i, card_name) in cards.iter().enumerate() {
-                // Each store may declare multiple independent cache keys
-                // (e.g. CardMarket has separate keys for Norwegian,
-                // international powerseller, and international private
-                // searches).  Each key gets its own cache lookup and,
+                // Each store may declare multiple independent cache keys.
+                // Each key gets its own cache lookup and,
                 // if stale, its own live fetch.
                 let cache_keys = store.cache_keys();
                 let mut results_to_send: Vec<StoreResult> = Vec::new();

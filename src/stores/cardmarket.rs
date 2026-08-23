@@ -14,12 +14,10 @@ use std::time::{Duration, Instant};
 const CARD_URL: &str = "https://www.cardmarket.com/en/Magic/Cards";
 const STORE_PREFIX: &str = "cardmarket.com";
 const STORE_PREFIX_INT: &str = "cardmarket-int.com";
-const STORE_PREFIX_INT_PRIVATE: &str = "cardmarket-int-private.com";
 const AJAX_URL: &str = "https://www.cardmarket.com/en/Magic/AjaxAction/Metacard_LoadMoreArticles";
 
 const SELLER_COUNTRY: &str = "24";
 const SELLER_TYPE_INT: &str = "1,2";
-const SELLER_TYPE_PRIVATE_INT: &str = "0";
 
 const TIMEOUT_SECS: u64 = 30;
 const MAX_LOAD_MORE_PAGES: u32 = 10;
@@ -159,7 +157,6 @@ pub struct CardMarket {
 struct CardResults {
     norwegian: Vec<StoreResult>,
     int_powerseller: Vec<StoreResult>,
-    int_private: Vec<StoreResult>,
 }
 
 impl CardMarket {
@@ -326,11 +323,7 @@ impl Store for CardMarket {
     }
 
     fn cache_keys(&self) -> Vec<String> {
-        vec![
-            STORE_PREFIX.to_string(),
-            STORE_PREFIX_INT.to_string(),
-            STORE_PREFIX_INT_PRIVATE.to_string(),
-        ]
+        vec![STORE_PREFIX.to_string(), STORE_PREFIX_INT.to_string()]
     }
 
     fn search(
@@ -348,7 +341,6 @@ impl Store for CardMarket {
         let results = self.fetch_all_in_one_tab(&tab, card_name, &slug)?;
         let mut all = results.norwegian;
         all.extend(results.int_powerseller);
-        all.extend(results.int_private);
         Ok(all)
     }
 
@@ -364,7 +356,7 @@ impl Store for CardMarket {
 
         let mut session_guard = self.session.lock().unwrap();
 
-        // Check if we already fetched this card (all 3 sub-endpoints) in one
+        // Check if we already fetched this card (both sub-endpoints) in one
         // browser session.
         {
             let cache = self.card_cache.lock().unwrap();
@@ -372,13 +364,12 @@ impl Store for CardMarket {
                 return Ok(match sub_key {
                     STORE_PREFIX => results.norwegian.clone(),
                     STORE_PREFIX_INT => results.int_powerseller.clone(),
-                    STORE_PREFIX_INT_PRIVATE => results.int_private.clone(),
                     _ => anyhow::bail!("Unknown CardMarket sub-store: {}", sub_key),
                 });
             }
         }
 
-        // Not in cache — fetch all three endpoints in a single tab so the
+        // Not in cache — fetch both endpoints in a single tab so the
         // Cloudflare session carries over.  The browser is created fresh per
         // request batch, so idle death is not a concern; one retry exists as
         // a safety net for rare mid-batch crashes.
@@ -399,7 +390,6 @@ impl Store for CardMarket {
                     let sub = match sub_key {
                         STORE_PREFIX => results.norwegian.clone(),
                         STORE_PREFIX_INT => results.int_powerseller.clone(),
-                        STORE_PREFIX_INT_PRIVATE => results.int_private.clone(),
                         _ => anyhow::bail!("Unknown CardMarket sub-store: {}", sub_key),
                     };
                     self.persist_all_sub_results(card_name, &results);
@@ -449,7 +439,7 @@ impl Store for CardMarket {
 }
 
 impl CardMarket {
-    /// Persist all three sub-endpoints' results to the SQLite cache.
+    /// Persist both CardMarket sub-endpoints' results to the SQLite cache.
     /// Results are grouped by seller store-name so that `cache.store()`
     /// receives each seller's entries as a single batch (DELETE + INSERT).
     fn persist_all_sub_results(&self, card_name: &str, results: &CardResults) {
@@ -467,7 +457,6 @@ impl CardMarket {
             .norwegian
             .iter()
             .chain(results.int_powerseller.iter())
-            .chain(results.int_private.iter())
         {
             by_seller
                 .entry(result.store_name.clone())
@@ -481,7 +470,7 @@ impl CardMarket {
         }
     }
 
-    /// Fetch all three CardMarket sub-endpoints for `card_name` using the
+    /// Fetch both CardMarket sub-endpoints for `card_name` using the
     /// given browser tab.  The tab is reused across cards to avoid leaking
     /// tabs in the browser process.
     fn fetch_all_in_one_tab(
@@ -503,17 +492,9 @@ impl CardMarket {
             .fetch_with_load_more(card_name, tab, &int_url, int_filter, self.verbose)
             .context("CardMarket (INT) failed")?;
 
-        // 3. International private sellers (with load-more)
-        let priv_url = format!("{CARD_URL}/{slug}?sellerType={SELLER_TYPE_PRIVATE_INT}&language=1");
-        let priv_filter = r#"{"sellerStatus":[0],"idLanguage":{"1":1}}"#;
-        let priv_entries = self
-            .fetch_with_load_more(card_name, tab, &priv_url, priv_filter, self.verbose)
-            .context("CardMarket (PRIV) failed")?;
-
         Ok(CardResults {
-            norwegian: sellers_to_results(no_entries, card_name, false, false),
-            int_powerseller: sellers_to_results(int_entries, card_name, true, false),
-            int_private: sellers_to_results(priv_entries, card_name, true, true),
+            norwegian: sellers_to_results(no_entries, card_name, false),
+            int_powerseller: sellers_to_results(int_entries, card_name, true),
         })
     }
 
@@ -648,9 +629,7 @@ fn navigate_tab(
                 .split('?')
                 .next()
                 .unwrap_or("");
-            let prefix = if url.contains("sellerType=0") {
-                STORE_PREFIX_INT_PRIVATE
-            } else if url.contains("sellerType") {
+            let prefix = if url.contains("sellerType") {
                 STORE_PREFIX_INT
             } else {
                 STORE_PREFIX
@@ -727,10 +706,8 @@ fn build_ajax_client(cookies: &[Cookie]) -> anyhow::Result<reqwest::blocking::Cl
 // ── Shared helpers ──────────────────────────────────────────────────────────
 
 /// Map is_international/is_private flags to a store prefix string.
-fn store_prefix_from_flags(is_international: bool, is_private: bool) -> &'static str {
-    if is_private {
-        STORE_PREFIX_INT_PRIVATE
-    } else if is_international {
+fn store_prefix_from_flags(is_international: bool) -> &'static str {
+    if is_international {
         STORE_PREFIX_INT
     } else {
         STORE_PREFIX
@@ -766,9 +743,8 @@ fn sellers_to_results(
     entries: Vec<SellerEntry>,
     card_name: &str,
     is_international: bool,
-    is_private: bool,
 ) -> Vec<StoreResult> {
-    let store_prefix = store_prefix_from_flags(is_international, is_private);
+    let store_prefix = store_prefix_from_flags(is_international);
     entries
         .into_iter()
         .filter(|e| e.item_count > 0 && !shipping::is_blacklisted(&e.name))
@@ -805,10 +781,9 @@ pub(crate) fn sellers_from_json(
     let raw: Vec<RescueSellerJson> =
         serde_json::from_str(json).context("Failed to parse rescue JSON")?;
 
-    let (is_international, is_private) = match sub_key {
-        STORE_PREFIX => (false, false),
-        STORE_PREFIX_INT => (true, false),
-        STORE_PREFIX_INT_PRIVATE => (true, true),
+    let is_international = match sub_key {
+        STORE_PREFIX => false,
+        STORE_PREFIX_INT => true,
         _ => anyhow::bail!("Unknown sub_key: {}", sub_key),
     };
 
@@ -826,12 +801,7 @@ pub(crate) fn sellers_from_json(
         })
         .collect();
 
-    Ok(sellers_to_results(
-        entries,
-        card_name,
-        is_international,
-        is_private,
-    ))
+    Ok(sellers_to_results(entries, card_name, is_international))
 }
 
 fn extract_csrf(document: &scraper::Html) -> anyhow::Result<String> {
