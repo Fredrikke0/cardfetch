@@ -238,18 +238,22 @@ Skipped cards have only the `c` field — all other fields are omitted.
 
 ---
 
-### `GET /jobs/{id}`
+### `GET /jobs/{id}?after=<revision>`
 
-Polls for job progress. Call this every 1–3 seconds while the job is running.
+Polls for job progress and incremental fetch results. Call this every 5–10 seconds
+while the job is running. The `after` query parameter is required for fetch jobs;
+start with `after=0`, then send the response's `revision` on the next poll.
 
 Every job response includes a `kind` field (`"fetch"` or `"wizard"`) so the
-frontend knows which progress fields to display.
+frontend knows which progress fields to display. Wizard jobs do not use `after` or
+return incremental fetch fields.
 
 **Response when running (fetch job):**
 ```json
 {
   "status": "running",
   "kind": "fetch",
+  "revision": 3,
   "cards_done": 12,
   "cards_total": 560,
   "current_store": "outland.no",
@@ -261,10 +265,16 @@ frontend knows which progress fields to display.
   "store_statuses": [
     { "store": "outland.no",       "status": "fetching", "cards_found": 3,  "cards_failed": 0 },
     { "store": "finn.no",          "status": "fetching", "cards_found": 1,  "cards_failed": 0 },
-    { "store": "collectible.no",   "status": "pending",  "cards_found": 0,  "cards_failed": 0 },
+    { "store": "collectible.no",  "status": "pending",  "cards_found": 0,  "cards_failed": 0 },
     { "store": "adamstuenretro.no","status": "pending",  "cards_found": 0,  "cards_failed": 0 },
     { "store": "cardmarket.com",   "status": "pending",  "cards_found": 0,  "cards_failed": 0 }
-  ]
+  ],
+  "updates": {
+    "Lightning Bolt": [
+      { "s": "outland.no", "p": 200, "u": "https://…" }
+    ]
+  },
+  "completed_cards": ["Lightning Bolt"]
 }
 ```
 
@@ -325,6 +335,9 @@ frontend can display a good solution without waiting for the exhaustive pass.
 |---|---|---|
 | `status` | both | `"pending"` → `"running"` → `"done"` / `"failed"` |
 | `kind` | both | `"fetch"` or `"wizard"` |
+| `revision` | fetch | Monotonic cursor. Send as `after` on the next poll. Starts at 0. |
+| `updates` | fetch | Newly completed cards since the requested `after` cursor. Map of card name to listings; may be empty. |
+| `completed_cards` | fetch | Newly completed canonical card names, including cards with no listings. |
 | `cards_done` | fetch | Card×store pairs processed so far |
 | `cards_total` | fetch | Total card×store pairs. Progress% = done/total×100 |
 | `current_store` | fetch | Store currently being queried (e.g. `"outland.no"`) |
@@ -343,6 +356,7 @@ frontend can display a good solution without waiting for the exhaustive pass.
 {
   "status": "done",
   "kind": "fetch",
+  "revision": 100,
   "cards_done": 560,
   "cards_total": 560,
   "current_store": "outland.no",
@@ -426,7 +440,13 @@ The `result.r` array contains up to **3 solutions**, sorted best-first.
 **Error responses:**
 | Status | Body | When |
 |---|---|---|
+| 400 | `"Missing required query parameter: after"` | Fetch poll omits `after` |
+| 400 | `"Invalid after cursor: …"` | Fetch poll cursor is ahead of the current revision |
 | 404 | `"Job 'abc123' not found."` | Invalid or expired job ID |
+
+For fetch jobs, repeat a poll with the same `after` value if the response was not
+processed successfully. Older cursors replay missed updates. The final `result` is
+authoritative and should replace/reconcile incrementally displayed data.
 
 All prices are in **integer øre** (NOK cents). Divide by 100 to display.
 
@@ -466,7 +486,6 @@ To reconstruct human-readable store names from the compact format:
 function storeLabel(entry) {
   if (entry.c === "n") return `CM: ${entry.s}`;
   if (entry.c === "i") return `CM-INT: ${entry.s}`;
-  if (entry.c === "p") return `CM-PRIV: ${entry.s}`;
   return entry.s;  // "outland.no", "finn.no", etc.
 }
 ```

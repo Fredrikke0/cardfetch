@@ -1,7 +1,7 @@
 use crate::cache::{Cache, CacheLookup, SaveWizardParams};
 use crate::stores::{self, Store, StoreResult, DELAY_JITTER_MS, DELAY_MS};
 use crate::wizard::{self, Strategy, WizardConfig, WizardSolution};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -225,6 +225,13 @@ enum JobKind {
     Wizard,
 }
 
+#[derive(Clone)]
+struct FetchUpdate {
+    revision: u64,
+    card: String,
+    results: Vec<CardResultEntry>,
+}
+
 struct Job {
     kind: JobKind,
     status: String,
@@ -253,12 +260,25 @@ struct Job {
     error: Option<String>,
     /// Per-store status tracking (fetch jobs only).
     store_statuses: Option<Arc<Mutex<HashMap<String, StoreStatus>>>>,
+    /// Fetch-only incremental result state.
+    fetch_revision: u64,
+    fetch_updates: Vec<FetchUpdate>,
+    fetch_accumulated: HashMap<String, Vec<StoreResult>>,
+    fetch_card_reports: HashMap<String, usize>,
+    fetch_expected_reports: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+struct JobPollQuery {
+    after: Option<u64>,
 }
 
 #[derive(Serialize)]
 struct JobResponse {
     status: String,
     kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<u64>,
     cards_done: usize,
     cards_total: usize,
     current_store: String,
@@ -276,10 +296,14 @@ struct JobResponse {
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     store_statuses: Option<Vec<StoreStatus>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    updates: Option<HashMap<String, Vec<CardResultEntry>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    completed_cards: Option<Vec<String>>,
 }
 
 impl Job {
-    fn to_response(&self, combos_done: u64) -> JobResponse {
+    fn to_response(&self, combos_done: u64, after: Option<u64>) -> Result<JobResponse, String> {
         let kind = match self.kind {
             JobKind::Fetch => "fetch",
             JobKind::Wizard => "wizard",
@@ -304,9 +328,38 @@ impl Job {
             .as_ref()
             .map(|ss| ss.lock().unwrap().values().cloned().collect());
 
-        JobResponse {
+        let (revision, updates, completed_cards) = if self.kind == JobKind::Fetch {
+            let after =
+                after.ok_or_else(|| "Missing required query parameter: after".to_string())?;
+            if after > self.fetch_revision {
+                return Err(format!(
+                    "Invalid after cursor: {after}. Current revision is {}.",
+                    self.fetch_revision
+                ));
+            }
+            if self.status == "done" {
+                (Some(self.fetch_revision), None, None)
+            } else {
+                let mut updates = HashMap::new();
+                let mut completed_cards = Vec::new();
+                for update in self.fetch_updates.iter().filter(|u| u.revision > after) {
+                    updates.insert(update.card.clone(), update.results.clone());
+                    completed_cards.push(update.card.clone());
+                }
+                (
+                    Some(self.fetch_revision),
+                    Some(updates),
+                    Some(completed_cards),
+                )
+            }
+        } else {
+            (None, None, None)
+        };
+
+        Ok(JobResponse {
             status: self.status.clone(),
             kind: kind.into(),
+            revision,
             cards_done,
             cards_total: self.cards_total,
             current_store,
@@ -319,7 +372,9 @@ impl Job {
             partial_result: self.partial_result.clone(),
             error: self.error.clone(),
             store_statuses,
-        }
+            updates,
+            completed_cards,
+        })
     }
 }
 
@@ -683,6 +738,11 @@ async fn start_fetch(
         partial_result: None,
         error: None,
         store_statuses: Some(store_statuses.clone()),
+        fetch_revision: 0,
+        fetch_updates: Vec::new(),
+        fetch_accumulated: HashMap::new(),
+        fetch_card_reports: HashMap::new(),
+        fetch_expected_reports: stores.len(),
     }));
 
     state
@@ -717,6 +777,8 @@ async fn start_fetch(
             cards_done,
             current,
             store_statuses_clone,
+            job_ref.clone(),
+            max_per_store,
         );
 
         // Shut down heavyweight store resources (Chrome browser) now that
@@ -926,6 +988,11 @@ async fn start_wizard(
         partial_result: None,
         error: None,
         store_statuses: None,
+        fetch_revision: 0,
+        fetch_updates: Vec::new(),
+        fetch_accumulated: HashMap::new(),
+        fetch_card_reports: HashMap::new(),
+        fetch_expected_reports: 0,
     }));
 
     state
@@ -1076,17 +1143,70 @@ async fn start_wizard(
 async fn get_job(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
+    Query(query): Query<JobPollQuery>,
 ) -> Result<Json<JobResponse>, (StatusCode, String)> {
     let combos_done = crate::wizard::SWAP_TRIAL_COUNT.load(std::sync::atomic::Ordering::Relaxed);
     let jobs = state.jobs.lock().unwrap();
     let job = jobs
         .get(&id)
         .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Job '{}' not found.", id)))?;
-    let response = job.lock().unwrap().to_response(combos_done);
+    let response = job
+        .lock()
+        .unwrap()
+        .to_response(combos_done, query.after)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     Ok(Json(response))
 }
 
 // ── Core search logic (parallel per store, like the CLI) ───────────────────
+
+/// Publish one store's terminal report for a card. The card is exposed to
+/// polling only after every selected store has reported it.
+fn publish_fetch_card(
+    job: &Arc<Mutex<Job>>,
+    card_name: &str,
+    results: &[StoreResult],
+    max_per_store: usize,
+) {
+    let mut j = job.lock().unwrap();
+    let accumulated = j
+        .fetch_accumulated
+        .entry(card_name.to_string())
+        .or_default();
+    accumulated.extend(results.iter().cloned());
+
+    let reports = j
+        .fetch_card_reports
+        .entry(card_name.to_string())
+        .or_default();
+    *reports += 1;
+
+    if *reports != j.fetch_expected_reports {
+        return;
+    }
+
+    let raw_results = j.fetch_accumulated.remove(card_name).unwrap_or_default();
+    let mut per_key: HashMap<String, Vec<CardResultEntry>> = HashMap::new();
+    for result in raw_results {
+        let key = store_cache_key(&result.store_name).to_string();
+        per_key.entry(key).or_default().push(result.into());
+    }
+    if max_per_store > 0 {
+        for entries in per_key.values_mut() {
+            entries.sort_by_key(|entry| entry.price);
+            entries.truncate(max_per_store);
+        }
+    }
+    let card_results = per_key.into_values().flatten().collect();
+
+    j.fetch_revision += 1;
+    let revision = j.fetch_revision;
+    j.fetch_updates.push(FetchUpdate {
+        revision,
+        card: card_name.to_string(),
+        results: card_results,
+    });
+}
 
 /// Run the search across stores in parallel (one thread per store, same as
 /// the CLI).  Increments `cards_done` (atomic) after each card.  Updates
@@ -1099,6 +1219,8 @@ fn run_search_parallel(
     cards_done: Arc<std::sync::atomic::AtomicUsize>,
     current: Arc<Mutex<(String, String)>>,
     store_statuses: Arc<Mutex<HashMap<String, StoreStatus>>>,
+    job: Arc<Mutex<Job>>,
+    max_per_store: usize,
 ) -> Vec<StoreResult> {
     let cards_arc = Arc::new(cards.to_vec());
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1112,6 +1234,7 @@ fn run_search_parallel(
         let cards_done = cards_done.clone();
         let current = current.clone();
         let store_statuses = store_statuses.clone();
+        let job = job.clone();
 
         let handle = std::thread::spawn(move || {
             let store = &stores[si];
@@ -1225,6 +1348,8 @@ fn run_search_parallel(
                 if card_failed {
                     store_cards_failed += 1;
                 }
+
+                publish_fetch_card(&job, card_name, &results_for_card, max_per_store);
 
                 for result in results_for_card {
                     if tx.send(result).is_err() {
