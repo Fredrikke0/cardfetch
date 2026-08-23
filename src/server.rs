@@ -18,9 +18,14 @@ use tower_http::cors::CorsLayer;
 pub struct StoreStatus {
     pub store: String,
     pub status: String,
+    /// Number of cards this store has finished processing so far.
+    pub cards_processed: usize,
+    /// Total number of cards assigned to this store.
+    pub cards_total: usize,
+    /// Number of listing results found so far, not the number of cards with matches.
     pub cards_found: usize,
     /// Number of cards this store failed to fetch (errored or skipped due to
-    /// a block). Distinct from "no results", which still counts as fetched.
+    /// a block). Distinct from "no results", which still counts as processed.
     pub cards_failed: usize,
 }
 
@@ -670,6 +675,7 @@ async fn start_fetch(
     }
 
     let cards_total = cards.len();
+    let fetch_started = std::time::Instant::now();
 
     // Build per-store status map — all stores start as "pending".
     let store_statuses: Arc<Mutex<HashMap<String, StoreStatus>>> = Arc::new(Mutex::new(
@@ -682,6 +688,8 @@ async fn start_fetch(
                     StoreStatus {
                         store: name,
                         status: "pending".into(),
+                        cards_processed: 0,
+                        cards_total,
                         cards_found: 0,
                         cards_failed: 0,
                     },
@@ -729,6 +737,12 @@ async fn start_fetch(
         .unwrap()
         .insert(job_id.clone(), job.clone());
 
+    eprintln!(
+        "Fetch job {job_id} started: {cards_total} card(s), {} store(s), {} unrecognized",
+        stores.len(),
+        unrecognized.len()
+    );
+
     // Spawn background work — one thread per store, results via mpsc.
     let job_ref = job.clone();
     let cache = state.cache.clone();
@@ -738,6 +752,7 @@ async fn start_fetch(
     let unrecognized_for_job = unrecognized.clone();
     let max_per_store = req.max_per_store;
     let store_statuses_clone = store_statuses.clone();
+    let log_job_id = job_id.clone();
 
     std::thread::spawn(move || {
         {
@@ -750,9 +765,21 @@ async fn start_fetch(
             stores_arc.clone(),
             &stores_indices,
             cache.clone(),
-            store_statuses_clone,
+            store_statuses_clone.clone(),
             job_ref.clone(),
             max_per_store,
+        );
+
+        let cards_failed: usize = store_statuses_clone
+            .lock()
+            .unwrap()
+            .values()
+            .map(|status| status.cards_failed)
+            .sum();
+        eprintln!(
+            "Fetch job {log_job_id} done in {:.1}s: {cards_total} card(s), {} listing(s), {cards_failed} failed card fetch(es)",
+            fetch_started.elapsed().as_secs_f64(),
+            result.len()
         );
 
         // Shut down heavyweight store resources (Chrome browser) now that
@@ -1311,6 +1338,18 @@ fn run_search_parallel(
                 }
 
                 publish_fetch_card(&job, card_name, &results_for_card, max_per_store);
+
+                // Publish per-store progress immediately. The final store
+                // counters are written below when the whole worker finishes,
+                // but polling should not show zero while cards are underway.
+                {
+                    let mut ss = store_statuses.lock().unwrap();
+                    if let Some(entry) = ss.get_mut(&store_name) {
+                        entry.cards_processed += 1;
+                        entry.cards_found = store_cards_found;
+                        entry.cards_failed = store_cards_failed;
+                    }
+                }
 
                 for result in results_for_card {
                     if tx.send(result).is_err() {

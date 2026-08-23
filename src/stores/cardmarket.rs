@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const CARD_URL: &str = "https://www.cardmarket.com/en/Magic/Cards";
+const SINGLES_SEARCH_URL: &str = "https://www.cardmarket.com/en/Magic/Products/Singles";
 const STORE_PREFIX: &str = "cardmarket.com-no";
 const STORE_PREFIX_INT: &str = "cardmarket.com-int";
 const AJAX_URL: &str = "https://www.cardmarket.com/en/Magic/AjaxAction/Metacard_LoadMoreArticles";
@@ -479,14 +480,19 @@ impl CardMarket {
         card_name: &str,
         slug: &str,
     ) -> anyhow::Result<CardResults> {
+        // Most cards have a global /Cards/{name} page. Some cards (notably
+        // cards released in only one set) only have a set-specific product
+        // page, so resolve that URL before applying the seller filters.
+        let card_url = resolve_card_url(tab, card_name, slug, self.verbose)?;
+
         // 1. Norwegian sellers (no load-more)
-        let no_url = format!("{CARD_URL}/{slug}?sellerCountry={SELLER_COUNTRY}&language=1");
+        let no_url = format!("{card_url}?sellerCountry={SELLER_COUNTRY}&language=1");
         let (no_html, _) =
             navigate_tab(tab, &no_url, self.verbose).context("CardMarket (NO) failed")?;
         let no_entries = parse_card_page(card_name, &no_html)?;
 
         // 2. International powersellers (with load-more)
-        let int_url = format!("{CARD_URL}/{slug}?sellerType={SELLER_TYPE_INT}&language=1");
+        let int_url = format!("{card_url}?sellerType={SELLER_TYPE_INT}&language=1");
         let int_filter = r#"{"sellerStatus":[1,2],"idLanguage":{"1":1}}"#;
         let int_entries = self
             .fetch_with_load_more(card_name, tab, &int_url, int_filter, self.verbose)
@@ -580,6 +586,89 @@ impl Drop for CardMarket {
         let mut guard = self.session.lock().unwrap();
         *guard = None;
     }
+}
+
+/// Resolve a card to the URL that contains its offers.
+///
+/// CardMarket normally exposes a global `/Cards/{name}` page. For cards with
+/// only one printing, that route can be a 404 even though the card exists as a
+/// `/Products/Singles/{set}/{name}` product. The Singles search is the source
+/// of truth for that less common URL shape.
+fn resolve_card_url(
+    tab: &headless_chrome::Tab,
+    card_name: &str,
+    slug: &str,
+    verbose: bool,
+) -> anyhow::Result<String> {
+    let global_url = format!("{CARD_URL}/{slug}");
+    let global_result = navigate_tab(tab, &global_url, verbose)?;
+    let response_status = navigation_response_status(tab)?;
+    if response_status != Some(404) {
+        // Do not reinterpret parsing failures, Cloudflare changes, or other
+        // unexpected responses as a catalog search case.
+        parse_card_page(card_name, &global_result.0)?;
+        return Ok(global_url);
+    }
+
+    let search_url = format!(
+        "{SINGLES_SEARCH_URL}?searchString={}",
+        percent_encode_card_name(card_name)
+    );
+    let (search_html, _) =
+        navigate_tab(tab, &search_url, verbose).context("CardMarket Singles search failed")?;
+    find_product_url(card_name, &search_html).with_context(|| {
+        format!(
+            "CardMarket card page was not found; no Singles product matched '{}', searched {}",
+            card_name, search_url
+        )
+    })
+}
+
+/// Find the set-specific product link in a CardMarket Singles search page.
+fn find_product_url(card_name: &str, html: &str) -> anyhow::Result<String> {
+    let document = Html::parse_document(html);
+    let link_sel = scraper::Selector::parse("a[href*='/Products/Singles/']")
+        .map_err(|e| anyhow::anyhow!("CSS product link: {}", e))?;
+
+    for link in document.select(&link_sel) {
+        let href = match link.value().attr("href") {
+            Some(href) => href,
+            None => continue,
+        };
+        let text = link.text().collect::<String>();
+        if !title_contains(card_name, &text)
+            && !href
+                .to_lowercase()
+                .contains(&title_to_slug(card_name).to_lowercase())
+        {
+            continue;
+        }
+        let path = href.split(['?', '#']).next().unwrap_or(href);
+        return Ok(if path.starts_with("http") {
+            path.to_string()
+        } else {
+            format!("https://www.cardmarket.com{}", path)
+        });
+    }
+
+    anyhow::bail!("no matching CardMarket Singles product link")
+}
+
+/// Read the HTTP status of the current document from Chrome's navigation
+/// timing entry. This is intentionally used only for deciding whether the
+/// global card URL's 404 fallback is eligible.
+fn navigation_response_status(tab: &headless_chrome::Tab) -> anyhow::Result<Option<u16>> {
+    let result = tab
+        .evaluate(
+            "(() => { const n = performance.getEntriesByType('navigation')[0]; return n && n.responseStatus; })()",
+            false,
+        )
+        .context("Failed to read CardMarket response status")?;
+    Ok(result
+        .value
+        .as_ref()
+        .and_then(|value| value.as_u64())
+        .and_then(|status| u16::try_from(status).ok()))
 }
 
 /// Navigate an existing tab to `url`, wait for Cloudflare to resolve,
@@ -1033,5 +1122,28 @@ mod tests {
             let heading_text = heading.text().collect::<String>().trim().to_string();
             assert!(!title_contains("Lightning Bolt", &heading_text));
         }
+    }
+
+    #[test]
+    fn test_find_single_set_product_url() {
+        let html = r#"
+            <html><body>
+              <a href="/en/Magic/Products/Singles/Champions-of-Kamigawa/Lantern-Lit-Graveyard">
+                Lantern-Lit Graveyard
+              </a>
+            </body></html>
+        "#;
+        assert_eq!(
+            find_product_url("Lantern-Lit Graveyard", html).unwrap(),
+            "https://www.cardmarket.com/en/Magic/Products/Singles/Champions-of-Kamigawa/Lantern-Lit-Graveyard"
+        );
+    }
+
+    #[test]
+    fn test_find_product_url_ignores_other_cards() {
+        let html = r#"
+            <a href="/en/Magic/Products/Singles/Some-Set/Other-Card">Other Card</a>
+        "#;
+        assert!(find_product_url("Lantern-Lit Graveyard", html).is_err());
     }
 }
