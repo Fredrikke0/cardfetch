@@ -248,7 +248,6 @@ const PRODUCT_LIST_QUERY: &str = r#"query ProductList($pageSize: Int = 24, $curr
         value
         count
       }
-      has_more
     }
     page_info @skip(if: $onlyItems) {
       current_page
@@ -329,6 +328,13 @@ struct ClientLibrary {
 #[derive(Debug, Deserialize)]
 struct GraphQLResponse {
     data: Option<ProductListData>,
+    #[serde(default)]
+    errors: Vec<GraphQLError>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GraphQLError {
+    message: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -426,9 +432,19 @@ fn fetch_all_pages(
             .json()
             .context("Failed to parse GraphQL response JSON")?;
 
-        let data = body
-            .data
-            .context("GraphQL response contained no data field")?;
+        let data = match body.data {
+            Some(data) => data,
+            None => {
+                let messages: Vec<&str> = body.errors.iter().map(|e| e.message.as_str()).collect();
+                if messages.is_empty() {
+                    anyhow::bail!("GraphQL response contained no data field");
+                }
+                anyhow::bail!(
+                    "GraphQL response contained no data field: {}",
+                    messages.join("; ")
+                );
+            }
+        };
 
         let products = data.products;
         let total_pages = products.page_info.total_pages;
