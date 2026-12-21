@@ -80,10 +80,19 @@ struct Cli {
     /// Port for the HTTP server (only used with --server).
     #[arg(long, default_value = "3000")]
     port: u16,
+
+    /// Optional HTTP proxy URL for CardMarket (e.g. http://127.0.0.1:8080).
+    /// Also read from CARDFETCH_PROXY.
+    #[arg(long)]
+    proxy: Option<String>,
 }
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    let proxy = cli
+        .proxy
+        .clone()
+        .or_else(|| std::env::var("CARDFETCH_PROXY").ok());
 
     // Server mode: start HTTP API and block forever.
     if cli.server {
@@ -92,7 +101,11 @@ fn main() -> anyhow::Result<()> {
         } else {
             Some(Arc::new(Cache::open("cache.db")?))
         };
-        let stores = Arc::new(stores::all_stores(cli.verbose, cache.clone()));
+        let stores = Arc::new(stores::all_stores(
+            cli.verbose,
+            cache.clone(),
+            proxy.as_deref(),
+        ));
 
         let state = Arc::new(server::AppState::new(stores, cache));
         let app = server::build_router(state);
@@ -398,7 +411,12 @@ fn main() -> anyhow::Result<()> {
                 }
             }
 
-            output::print_wizard_summary(&merged, strategy_name, &unique_cards);
+            output::print_wizard_summary(
+                &merged,
+                strategy_name,
+                &unique_cards,
+                input.store_names.len(),
+            );
         }
 
         eprintln!(
@@ -417,7 +435,7 @@ fn main() -> anyhow::Result<()> {
         Some(Arc::new(Cache::open("cache.db")?))
     };
 
-    let mut stores_list = stores::all_stores(cli.verbose, cache.clone());
+    let mut stores_list = stores::all_stores(cli.verbose, cache.clone(), proxy.as_deref());
 
     // Filter stores if --stores is provided
     if !cli.stores.is_empty() {

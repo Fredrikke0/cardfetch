@@ -36,6 +36,7 @@ impl Store for Outland {
         let matching: Vec<_> = all_items
             .iter()
             .filter(|item| names_match(card_name, &item.name))
+            .filter(|item| item.is_available())
             .collect();
 
         if matching.is_empty() {
@@ -358,6 +359,24 @@ struct ProductItem {
     url_key: String,
     name: String,
     price_range: PriceRange,
+    #[serde(default)]
+    stock_status: Option<String>,
+    #[serde(default)]
+    is_preorder: Option<bool>,
+}
+
+impl ProductItem {
+    /// The GraphQL `in_stock` filter can still return products whose
+    /// authoritative `stock_status` is OUT_OF_STOCK (or that are preorders),
+    /// so check the returned fields as well.
+    fn is_available(&self) -> bool {
+        let in_stock = self
+            .stock_status
+            .as_deref()
+            .map_or(true, |s| s.eq_ignore_ascii_case("IN_STOCK"));
+        let not_preorder = !self.is_preorder.unwrap_or(false);
+        in_stock && not_preorder
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -503,5 +522,28 @@ mod tests {
         assert!(names_match("Snakeskin Veil", "Snakeskin Veil"));
         assert!(!names_match("Snakeskin", "Snakeskin Veil (Enkeltkort)"));
         assert!(!names_match("Other Card", "Snakeskin Veil (Enkeltkort)"));
+    }
+
+    fn item(stock_status: Option<&str>, is_preorder: Option<bool>) -> ProductItem {
+        ProductItem {
+            url_key: "test".to_string(),
+            name: "Test".to_string(),
+            price_range: PriceRange {
+                minimum_price: MinimumPrice {
+                    final_price: Money { value: 1.0 },
+                },
+            },
+            stock_status: stock_status.map(str::to_string),
+            is_preorder,
+        }
+    }
+
+    #[test]
+    fn test_is_available() {
+        assert!(item(Some("IN_STOCK"), Some(false)).is_available());
+        assert!(item(Some("in_stock"), None).is_available());
+        assert!(item(None, None).is_available());
+        assert!(!item(Some("OUT_OF_STOCK"), Some(false)).is_available());
+        assert!(!item(Some("IN_STOCK"), Some(true)).is_available());
     }
 }

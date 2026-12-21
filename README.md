@@ -140,7 +140,7 @@ WantedBy=multi-user.target
 |---|---|---|
 | outland.no | GraphQL API | Fast |
 | finn.no | HTML scraping | |
-| collectible.no | HTML scraping | |
+| collectible.no | JSON search API | |
 | korthaien.no | HTML scraping | |
 | midgardgames.no | HTML scraping | |
 | pokeboks.no | HTML scraping | |

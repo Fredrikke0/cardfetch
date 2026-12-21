@@ -3,7 +3,7 @@ use anyhow::Context;
 
 const SEARCH_URL: &str = "https://adamstuenretro.no/index.php";
 const STORE_NAME: &str = "adamstuenretro.no";
-const TIMEOUT_SECS: u64 = 15;
+const TIMEOUT_SECS: u64 = 60;
 
 pub struct Adamstuen;
 
@@ -61,7 +61,7 @@ fn fetch_search_results(
     let response = client
         .get(&url)
         .send()
-        .context("Failed to send adamstuenretro.no search request")?;
+        .map_err(|e| anyhow::anyhow!("Failed to send adamstuenretro.no search request: {}", e))?;
 
     if !response.status().is_success() {
         anyhow::bail!(

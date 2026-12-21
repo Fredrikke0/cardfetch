@@ -109,7 +109,11 @@ pub trait Store: Send + Sync {
 }
 
 /// Register all store backends here.
-pub fn all_stores(verbose: bool, cache: Option<Arc<crate::cache::Cache>>) -> Vec<Box<dyn Store>> {
+pub fn all_stores(
+    verbose: bool,
+    cache: Option<Arc<crate::cache::Cache>>,
+    proxy: Option<&str>,
+) -> Vec<Box<dyn Store>> {
     vec![
         Box::new(outland::Outland::new()),
         Box::new(finn::Finn::new()),
@@ -118,6 +122,10 @@ pub fn all_stores(verbose: bool, cache: Option<Arc<crate::cache::Cache>>) -> Vec
         Box::new(midgard::Midgard::new()),
         Box::new(pokeboks::Pokeboks::new()),
         Box::new(adamstuen::Adamstuen::new()),
-        Box::new(cardmarket::CardMarket::new(verbose, cache)),
+        Box::new(cardmarket::CardMarket::new(
+            verbose,
+            cache,
+            proxy.map(str::to_string),
+        )),
     ]
 }

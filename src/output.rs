@@ -411,6 +411,7 @@ pub fn print_wizard_summary(
     solutions: &[(usize, WizardSolution)],
     strategy: &str,
     wanted_cards: &[String],
+    cached_sellers: usize,
 ) {
     let total_cards = wanted_cards.len();
 
@@ -423,13 +424,7 @@ pub fn print_wizard_summary(
         "  Purchase Wizard \u{2014} {} Strategy",
         strategy_label(strategy)
     );
-    println!("  {total_cards} wanted cards, {} cached sellers", {
-        let count: usize = solutions
-            .first()
-            .map(|(_, s)| s.store_names.len())
-            .unwrap_or(0);
-        count
-    });
+    println!("  {total_cards} wanted cards, {cached_sellers} cached sellers");
     println!("{banner}");
     println!();
 

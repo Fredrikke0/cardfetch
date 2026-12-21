@@ -182,6 +182,8 @@ pub struct CardMarket {
     /// so subsequent runs hit the cache for every sub-key.
     persistent_cache: Option<Arc<crate::cache::Cache>>,
     verbose: bool,
+    /// Optional HTTP proxy URL used for both Chrome and the AJAX client.
+    proxy: Option<String>,
 }
 
 /// Results from all three CardMarket sub-endpoints for a single card.
@@ -191,18 +193,23 @@ struct CardResults {
 }
 
 impl CardMarket {
-    pub fn new(verbose: bool, persistent_cache: Option<Arc<crate::cache::Cache>>) -> Self {
+    pub fn new(
+        verbose: bool,
+        persistent_cache: Option<Arc<crate::cache::Cache>>,
+        proxy: Option<String>,
+    ) -> Self {
         CardMarket {
             session: Mutex::new(None),
             card_cache: Mutex::new(std::collections::HashMap::new()),
             persistent_cache,
             verbose,
+            proxy,
         }
     }
 
     /// Lazily create a `BrowserSession` (Chrome + Xvfb + tab).
     /// Must be called while holding the `session` lock.
-    fn create_session(verbose: bool) -> anyhow::Result<BrowserSession> {
+    fn create_session(verbose: bool, proxy: Option<&str>) -> anyhow::Result<BrowserSession> {
         let (xvfb_child, display) = start_xvfb(verbose);
 
         if let Some(ref d) = display {
@@ -215,6 +222,7 @@ impl CardMarket {
             .headless(display.is_none())
             .sandbox(false)
             .window_size(Some((1920, 1080)))
+            .proxy_server(proxy)
             .args(vec![
                 std::ffi::OsStr::new("--disable-dev-shm-usage"),
                 std::ffi::OsStr::new("--disable-blink-features=AutomationControlled"),
@@ -263,12 +271,13 @@ impl CardMarket {
     fn ensure_tab(
         session_guard: &mut Option<BrowserSession>,
         verbose: bool,
+        proxy: Option<&str>,
     ) -> anyhow::Result<Arc<headless_chrome::Tab>> {
         if session_guard.is_none() {
             if verbose {
                 eprintln!("  [cardmarket] starting browser...");
             }
-            *session_guard = Some(Self::create_session(verbose)?);
+            *session_guard = Some(Self::create_session(verbose, proxy)?);
         }
         // Unwrap safe: we just ensured it's Some
         Ok(session_guard.as_ref().unwrap().tab.clone())
@@ -367,7 +376,7 @@ impl Store for CardMarket {
         }
         // Serialize and ensure browser session.
         let mut session_guard = self.session.lock().unwrap();
-        let tab = Self::ensure_tab(&mut session_guard, self.verbose)?;
+        let tab = Self::ensure_tab(&mut session_guard, self.verbose, self.proxy.as_deref())?;
         let slug = title_to_slug(card_name);
         let results = self.fetch_all_in_one_tab(&tab, card_name, &slug)?;
         let mut all = results.norwegian;
@@ -407,14 +416,15 @@ impl Store for CardMarket {
         let slug = title_to_slug(card_name);
 
         for attempt in 0..2 {
-            let tab = match Self::ensure_tab(&mut session_guard, self.verbose) {
-                Ok(t) => t,
-                Err(e) => {
-                    let msg = e.to_string();
-                    eprintln!("  [{}] Failed to start browser: {}", sub_key, msg);
-                    return Err(anyhow::anyhow!("{msg}"));
-                }
-            };
+            let tab =
+                match Self::ensure_tab(&mut session_guard, self.verbose, self.proxy.as_deref()) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        let msg = e.to_string();
+                        eprintln!("  [{}] Failed to start browser: {}", sub_key, msg);
+                        return Err(anyhow::anyhow!("{msg}"));
+                    }
+                };
 
             match self.fetch_all_in_one_tab(&tab, card_name, &slug) {
                 Ok(results) => {
@@ -582,7 +592,7 @@ impl CardMarket {
         };
 
         // Build reqwest client with browser cookies for AJAX
-        let ajax_client = build_ajax_client(&cookies)?;
+        let ajax_client = build_ajax_client(&cookies, self.proxy.as_deref())?;
 
         for page in 1..MAX_LOAD_MORE_PAGES {
             let page_str = page.to_string();
@@ -829,7 +839,10 @@ fn parse_card_page(card_name: &str, html: &str) -> anyhow::Result<Vec<SellerEntr
 
 /// Build a `reqwest::blocking::Client` that carries the cookies from a
 /// headless-browser session (especially the `cf_clearance` cookie).
-fn build_ajax_client(cookies: &[Cookie]) -> anyhow::Result<reqwest::blocking::Client> {
+fn build_ajax_client(
+    cookies: &[Cookie],
+    proxy: Option<&str>,
+) -> anyhow::Result<reqwest::blocking::Client> {
     let jar = Arc::new(Jar::default());
     let base_url: reqwest::Url = "https://www.cardmarket.com".parse().unwrap();
 
@@ -837,15 +850,20 @@ fn build_ajax_client(cookies: &[Cookie]) -> anyhow::Result<reqwest::blocking::Cl
         jar.add_cookie_str(&format!("{}={}", cookie.name, cookie.value), &base_url);
     }
 
-    reqwest::blocking::Client::builder()
+    let mut builder = reqwest::blocking::Client::builder()
         .cookie_provider(jar)
         .user_agent(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
              (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         )
-        .timeout(Duration::from_secs(TIMEOUT_SECS))
-        .build()
-        .context("Failed to build AJAX client")
+        .timeout(Duration::from_secs(TIMEOUT_SECS));
+
+    if let Some(proxy_url) = proxy {
+        builder =
+            builder.proxy(reqwest::Proxy::all(proxy_url).context("Invalid CardMarket proxy URL")?);
+    }
+
+    builder.build().context("Failed to build AJAX client")
 }
 
 // ── Shared helpers ──────────────────────────────────────────────────────────
