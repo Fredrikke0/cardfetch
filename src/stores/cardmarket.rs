@@ -61,10 +61,19 @@ fn reset_block_count() {
     BLOCK_COUNT.store(0, Ordering::Relaxed);
 }
 
-/// Check if an error is a Cloudflare challenge block.
+/// Check if an error is a Cloudflare challenge or block.
 fn is_cloudflare_error(err: &anyhow::Error) -> bool {
-    err.chain()
-        .any(|c| c.to_string().contains("Cloudflare challenge"))
+    err.chain().any(|c| {
+        let msg = c.to_string();
+        msg.contains("Cloudflare challenge") || msg.contains("Cloudflare block")
+    })
+}
+
+/// Check whether the HTML is Cloudflare's WAF block page (error 1020 style).
+fn is_cloudflare_block_page(html: &str) -> bool {
+    html.contains("Sorry, you have been blocked")
+        || html.contains("Attention Required! | Cloudflare")
+        || html.contains("data-translate=\"block_headline\"")
 }
 
 // ── Rescue queue ────────────────────────────────────────────────────────────
@@ -87,6 +96,24 @@ fn queue_rescue(card_name: &str, sub_key: &str, url: &str) {
         sub_key: sub_key.to_string(),
         url: url.to_string(),
     });
+}
+
+/// Queue a URL for semi-manual rescue, deriving the card slug and store
+/// prefix from the URL itself.
+fn queue_rescue_for_url(url: &str) {
+    let card_slug = url
+        .split('/')
+        .next_back()
+        .unwrap_or("")
+        .split('?')
+        .next()
+        .unwrap_or("");
+    let prefix = if url.contains("sellerType") {
+        STORE_PREFIX_INT
+    } else {
+        STORE_PREFIX
+    };
+    queue_rescue(card_slug, prefix, url);
 }
 
 /// Drain and return all queued rescue items.
@@ -408,7 +435,15 @@ impl Store for CardMarket {
                     if SEMI_MANUAL.load(Ordering::Relaxed) {
                         return Err(anyhow::Error::new(RescuePending));
                     } else {
-                        return Err(anyhow::anyhow!("Cloudflare challenge"));
+                        let msg = if e
+                            .chain()
+                            .any(|c| c.to_string().contains("Cloudflare block"))
+                        {
+                            "Cloudflare block"
+                        } else {
+                            "Cloudflare challenge"
+                        };
+                        return Err(anyhow::anyhow!("{msg}"));
                     }
                 }
                 Err(e) if Self::is_browser_dead(&e) && attempt == 0 => {
@@ -715,11 +750,20 @@ fn navigate_tab(
     loop {
         let html = tab.get_content().context("Failed to read page content")?;
 
+        if is_cloudflare_block_page(&html) {
+            queue_rescue_for_url(url);
+            anyhow::bail!("Cloudflare block page — request blocked by Cloudflare");
+        }
+
         if !html.contains("_cf_chl_opt") && !html.contains("challenges.cloudflare.com") {
             std::thread::sleep(Duration::from_secs(2));
             let html = tab
                 .get_content()
                 .context("Failed to read final page content")?;
+            if is_cloudflare_block_page(&html) {
+                queue_rescue_for_url(url);
+                anyhow::bail!("Cloudflare block page — request blocked by Cloudflare");
+            }
             let cookies = tab.get_cookies().context("Failed to read cookies")?;
 
             if verbose {
@@ -735,19 +779,7 @@ fn navigate_tab(
 
         if start.elapsed() > timeout {
             // Queue for semi-manual rescue if enabled
-            let card_slug = url
-                .split('/')
-                .next_back()
-                .unwrap_or("")
-                .split('?')
-                .next()
-                .unwrap_or("");
-            let prefix = if url.contains("sellerType") {
-                STORE_PREFIX_INT
-            } else {
-                STORE_PREFIX
-            };
-            queue_rescue(card_slug, prefix, url);
+            queue_rescue_for_url(url);
             anyhow::bail!("Cloudflare challenge could not be solved — try again later");
         }
 
