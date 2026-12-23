@@ -1,3 +1,4 @@
+mod basket;
 mod cache;
 mod output;
 mod scryfall;
@@ -116,6 +117,7 @@ fn main() -> anyhow::Result<()> {
         eprintln!("  POST /fetch");
         eprintln!("  POST /random");
         eprintln!("  POST /wizard");
+        eprintln!("  POST /basket");
         eprintln!("  GET  /jobs/{{id}}");
 
         let rt = tokio::runtime::Runtime::new()?;

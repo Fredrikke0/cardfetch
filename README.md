@@ -93,6 +93,7 @@ CardFetch API server on http://127.0.0.1:3000
   POST /fetch
   POST /random
   POST /wizard
+  POST /basket
   GET  /jobs/{id}
 ```
 

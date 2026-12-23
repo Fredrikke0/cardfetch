@@ -257,6 +257,50 @@ Skipped cards have only the `c` field — all other fields are omitted.
 
 ---
 
+### `POST /basket`
+
+Prepares a prefilled basket at a supported store and returns a cart URL the
+frontend can open. Supports `collectible.no`, `pokeboks.no`, and `outland.no`.
+(`korthaien.no` is handled in the frontend by linking to its Bulksøk page.)
+
+**Request:**
+```json
+{
+  "store": "collectible.no",
+  "items": [
+    {"url": "https://collectible.no/home/...", "qty": 1}
+  ]
+}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `store` | `string` | One of `"collectible.no"`, `"pokeboks.no"`, `"outland.no"`. |
+| `items` | `object[]` | Listing URLs assigned to the store. |
+| `items[].url` | `string` | A product listing URL for the selected store. |
+| `items[].qty` | `number` | Quantity, default `1`. |
+
+**Response:** `200 OK`
+```json
+{
+  "cart_url": "https://collectible.no/handlekurv/?session=...",
+  "problems": []
+}
+```
+
+`cart_url` opens the store's cart page with the items in the basket. `problems`
+lists items that could not be added (e.g. out of stock).
+
+**Errors:**
+
+| HTTP | Body | When |
+|---|---|---|
+| 400 | `"Unsupported store: ..."` | Store is not supported |
+| 400 | `"No items provided."` | Empty item list |
+| 502 | `"Failed to fill basket: ..."` | Upstream store lookup/checkout failed |
+
+---
+
 ### `GET /jobs/{id}?after=<revision>`
 
 Polls for job progress and incremental fetch results. Call this every 5–10 seconds

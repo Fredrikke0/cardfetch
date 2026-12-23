@@ -1,3 +1,4 @@
+use crate::basket::{self, BasketRequest, BasketResponse};
 use crate::cache::{Cache, CacheLookup, SaveWizardParams};
 use crate::stores::{self, Store, StoreResult, DELAY_JITTER_MS, DELAY_MS};
 use crate::wizard::{self, Strategy, WizardConfig, WizardSolution};
@@ -424,12 +425,38 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/fetch", post(start_fetch))
         .route("/random", post(start_random))
         .route("/wizard", post(start_wizard))
+        .route("/basket", post(fill_basket))
         .route("/jobs/{id}", get(get_job))
         .layer(CorsLayer::permissive())
         .with_state(state)
 }
 
 // ── Handlers ─────────────────────────────────────────────────────────────────
+
+/// POST /basket — fill a store basket from listing URLs and return a
+/// prefilled cart URL.  Supports collectible.no, pokeboks.no, outland.no,
+/// and midgardgames.no.
+async fn fill_basket(
+    Json(req): Json<BasketRequest>,
+) -> Result<Json<BasketResponse>, (StatusCode, String)> {
+    if !basket::is_supported_store(&req.store) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!("Unsupported store: {}", req.store),
+        ));
+    }
+    if req.items.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "No items provided.".into()));
+    }
+
+    let resp = tokio::task::block_in_place(|| basket::fill_basket(&req)).map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("Failed to fill basket: {e}"),
+        )
+    })?;
+    Ok(Json(resp))
+}
 
 async fn get_stores(State(state): State<Arc<AppState>>) -> Json<Vec<String>> {
     let names: Vec<String> = state
